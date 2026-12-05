@@ -44,6 +44,10 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ## 验收
 
-辅助脚本 [solidworks-part.ps1](../scripts/solidworks/solidworks-part.ps1) 需由 Windows PowerShell 5.1 的 STA 模式执行。`--plan` 使用 `RebuildValidate`，在同一 SolidWorks 连接里保存、关闭并重开候选，再使用和 `Validate` 相同的验收流程。验收要求单一有效实体、完全定义且有驱动尺寸的草图和关联特征，检测剩余导入主体，并做几何基线的双向实体差。`Audit` 可单独列出尺寸名、草图和实体信息。临时改动可以指定 `--edit-dimension 'D1@草图名'`，默认尝试代表性驱动尺寸并恢复原值。关键孔径、曲面和设计参数还应按用户要求单独核对。预览默认写到原生工作目录，可用 `-NoPreview` 跳过截图。
+辅助脚本 [solidworks-part.ps1](../scripts/solidworks/solidworks-part.ps1) 需由 Windows PowerShell 5.1 的 STA 模式执行。`--plan` 使用 `RebuildValidate`，在同一 SolidWorks 连接里保存、关闭并重开候选，再使用和 `Validate` 相同的验收流程。验收要求单一有效实体、完全定义且有驱动尺寸的草图和关联特征，检测剩余导入主体，并做几何基线的双向实体差。`Audit` 可单独列出尺寸名、草图和实体信息。临时改动可以指定 `--edit-dimension 'D1@草图名'`，默认尝试代表性驱动尺寸，通过双向实体布尔差检查形状变化（移动孔位即使总体积不变也可通过），并回读尺寸及恢复后的几何，按配置体积容差确认恢复原值。关键孔径、曲面和设计参数还应按用户要求单独核对。预览默认写到原生工作目录，可用 `-NoPreview` 跳过截图。
 
 默认包围盒允许差 0.001 mm，体积及双向布尔差容差 0.01 mm³。先按源 STL 精度、真实几何变化及用户需求判断是否调整，记录依据。适用情况下核对最终孔轴、直径、深度、圆角半径和连接。回读通过后只交付最终 SLDPRT。
+
+## 原生验收回归测试
+
+运行 "python -m unittest discover -s tests -p test_native_validation.py -v"。测试在 Windows .NET Framework 编译器下抽取并执行实际 C# 验收方法，使用 API 替身；它不验证 SolidWorks COM 绑定、完整互操作编译或真实几何内核，仍需本机 SolidWorks 实测。

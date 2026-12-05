@@ -339,7 +339,9 @@ public static class SolidWorksPart {
     }
 
     static double Volume(IModelDoc2 model) {
-        return model.Extension.CreateMassProperty().Volume*1e9;
+        double volume=model.Extension.CreateMassProperty().Volume*1e9;
+        if(!IsFinite(volume) || volume<=0) throw new InvalidOperationException("Invalid solid volume measurement");
+        return volume;
     }
 
     static double[] Bounds(IBody2 body) {
@@ -351,6 +353,7 @@ public static class SolidWorksPart {
             if(!body.GetExtremePoint(axis[0],axis[1],axis[2],out x,out y,out z))
                 throw new InvalidOperationException("Could not measure body bounds");
             bounds[i]=new[]{x,y,z}[i%3]*1000;
+            if(!IsFinite(bounds[i])) throw new InvalidOperationException("Invalid body bounds measurement");
         }
         return bounds;
     }
@@ -363,42 +366,67 @@ public static class SolidWorksPart {
         if(volumeDelta>volumeTolerance || boundsDelta>boundsTolerance)
             throw new InvalidOperationException("Solid does not match the geometric baseline");
         foreach(var pair in new[]{new[]{first,second},new[]{second,first}}) {
-            int error;
-            var copy=(IBody2)pair[0].Copy();
-            var other=(IBody2)pair[1].Copy();
-            var difference=ArrayOf(copy.Operations2((int)swBodyOperationType_e.SWBODYCUT,other,out error));
-            if(error!=0 && error!=(int)swBodyOperationError_e.swBodyOperationEmptyBody)
-                throw new InvalidOperationException("Boolean comparison failed: " + error);
-            double residual=difference.Cast<IBody2>().Sum(body=>Math.Abs(((double[])body.GetMassProperties(1.0))[3])*1e9);
-            Log("Boolean difference fragments=" + difference.Length + " residual mm3=" + residual);
+            double residual=DifferenceVolume(pair[0],pair[1]);
             if(residual>volumeTolerance) throw new InvalidOperationException("Geometric difference exceeds tolerance");
         }
     }
 
-    static bool TryDimension(IModelDoc2 model, IDisplayDimension display, double factor) {
+    static double DifferenceVolume(IBody2 first, IBody2 second) {
+        int error;
+        var copy=(IBody2)first.Copy();
+        var other=(IBody2)second.Copy();
+        if(copy==null || other==null) throw new InvalidOperationException("Could not copy bodies for comparison");
+        var difference=ArrayOf(copy.Operations2((int)swBodyOperationType_e.SWBODYCUT,other,out error));
+        if(error!=0 && error!=(int)swBodyOperationError_e.swBodyOperationEmptyBody)
+            throw new InvalidOperationException("Boolean comparison failed: " + error);
+        double residual=0;
+        foreach(IBody2 body in difference) {
+            var properties=body.GetMassProperties(1.0) as double[];
+            if(properties==null || properties.Length<4 || !IsFinite(properties[3]))
+                throw new InvalidOperationException("Invalid Boolean difference volume measurement");
+            residual+=Math.Abs(properties[3])*1e9;
+        }
+        if(!IsFinite(residual)) throw new InvalidOperationException("Invalid Boolean difference volume measurement");
+        Log("Boolean difference fragments=" + difference.Length + " residual mm3=" + residual);
+        return residual;
+    }
+
+    static bool TryDimension(IModelDoc2 model, IDisplayDimension display, double factor, double volumeTolerance) {
         string name=display.GetNameForSelection();
         var dimension=(IDimension)display.GetDimension2(0);
         double oldValue=((double[])dimension.GetSystemValue3(1,null))[0];
-        if(oldValue==0) return false;
-        double oldVolume=Volume(model);
+        if(!IsFinite(oldValue) || oldValue==0) return false;
+        var original=(IBody2)OneSolid(model).Copy();
+        if(original==null) throw new InvalidOperationException("Could not preserve the solid before the edit test");
+        double requested=oldValue*factor;
+        double valueTolerance=Math.Max(1e-12,Math.Abs(oldValue)*1e-9);
         try {
-            if(dimension.SetSystemValue3(oldValue*factor,1,null)!=0 || !model.ForceRebuild3(false))
+            if(dimension.SetSystemValue3(requested,1,null)!=0 || !model.ForceRebuild3(false))
                 return false;
-            OneSolid(model);
+            double actual=((double[])dimension.GetSystemValue3(1,null))[0];
+            if(!IsFinite(actual) || Math.Abs(actual-requested)>valueTolerance) return false;
+            var changed=OneSolid(model);
             CheckSketches(model);
-            double delta=Math.Abs(Volume(model)-oldVolume);
+            // Moving a hole changes the shape while leaving the total volume unchanged.
+            double delta=DifferenceVolume(original,changed)+DifferenceVolume(changed,original);
             if(delta<=1e-6) return false;
-            Log("Edit verified " + name + ", absolute volume change mm3=" + delta);
+            Log("Edit verified " + name + ", symmetric solid difference mm3=" + delta);
             return true;
         } catch(InvalidOperationException) {
             return false;
         } finally {
             if(dimension.SetSystemValue3(oldValue,1,null)!=0 || !model.ForceRebuild3(false))
                 throw new InvalidOperationException("Scratch edit could not be restored");
+            double restored=((double[])dimension.GetSystemValue3(1,null))[0];
+            var restoredBody=OneSolid(model);
+            CheckSketches(model);
+            if(!IsFinite(restored) || Math.Abs(restored-oldValue)>valueTolerance ||
+                Math.Max(DifferenceVolume(original,restoredBody),DifferenceVolume(restoredBody,original))>volumeTolerance)
+                throw new InvalidOperationException("Scratch edit could not be restored");
         }
     }
 
-    static void TestDimension(IModelDoc2 model, string name, double factor) {
+    static void TestDimension(IModelDoc2 model, string name, double factor, double volumeTolerance) {
         var names=Sketches(model).Reverse().SelectMany(Dimensions).Where(IsDriving)
             .Select(d=>d.GetNameForSelection()).Distinct().ToArray();
         if(name!="__auto__") {
@@ -409,7 +437,7 @@ public static class SolidWorksPart {
         foreach(string candidate in names.Take(8)) {
             var display=Sketches(model).SelectMany(Dimensions)
                 .First(d=>String.Equals(d.GetNameForSelection(),candidate,StringComparison.OrdinalIgnoreCase));
-            if(TryDimension(model,display,factor)) {
+            if(TryDimension(model,display,factor,volumeTolerance)) {
                 CheckEditable(model);
                 return;
             }
@@ -512,7 +540,7 @@ public static class SolidWorksPart {
                     try { CompareBodies(model,reference,volumeTolerance,boundsTolerance); }
                     finally { CloseTaskDocument(app,reference); }
                     Activate(app,model);
-                    if(!String.IsNullOrWhiteSpace(editDimension)) TestDimension(model,editDimension,editFactor);
+                    if(!String.IsNullOrWhiteSpace(editDimension)) TestDimension(model,editDimension,editFactor,volumeTolerance);
                     if(!String.IsNullOrWhiteSpace(preview)) Preview(app,model,preview);
                     Audit(model);
                     break;
