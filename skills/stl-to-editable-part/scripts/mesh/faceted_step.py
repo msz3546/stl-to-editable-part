@@ -78,18 +78,28 @@ def parse_triangles(data):
     except UnicodeDecodeError as error:
         raise ValueError('Invalid binary STL size or unsupported STL encoding') from error
     number = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
-    vertex = re.compile(rf'vertex\s+({number})\s+({number})\s+({number})', re.I)
-    facet_pattern = re.compile(r'\bfacet\s+normal\b(.*?)\bendfacet\b', re.I | re.S)
-    facets = facet_pattern.findall(ascii_stl)
-    if not ascii_stl.lstrip().lower().startswith('solid') or not facets:
+    header = re.match(r'\s*solid\b[^\r\n]*(?:\r\n|\r|\n|$)', ascii_stl, re.I)
+    if not header:
         raise ValueError('Invalid ASCII STL')
-    if len(facets) != len(re.findall(r'\bfacet\s+normal\b', ascii_stl, re.I)):
-        raise ValueError('Unterminated ASCII STL facet')
-    for facet in facets:
-        vertices = tuple(tuple(map(float, groups)) for groups in vertex.findall(facet))
-        if len(vertices) != 3:
-            raise ValueError('Expected three vertices in each ASCII STL facet')
-        yield vertices
+    # Consume every token, rather than extracting matching vertex prefixes and
+    # silently discarding extra coordinates, incomplete facets or stray geometry.
+    vertex = rf'vertex\s+({number})\s+({number})\s+({number})'
+    facet = re.compile(rf'\s*facet\s+normal\s+{number}\s+{number}\s+{number}'
+                       rf'\s+outer\s+loop\s+{vertex}\s+{vertex}\s+{vertex}'
+                       r'\s+endloop\s+endfacet\b', re.I)
+    ending = re.compile(r'\s*endsolid\b[^\r\n]*\s*\Z', re.I)
+    position = header.end()
+    count = 0
+    while not ending.fullmatch(ascii_stl, position):
+        match = facet.match(ascii_stl, position)
+        if match is None:
+            raise ValueError('Invalid or unterminated ASCII STL facet')
+        coordinates = tuple(map(float, match.groups()))
+        yield tuple(coordinates[i:i+3] for i in range(0, 9, 3))
+        count += 1
+        position = match.end()
+    if count == 0:
+        raise ValueError('ASCII STL has no triangles')
 
 
 def convert(source: Path, destination: Path, scale_to_mm=1.0):
@@ -99,10 +109,16 @@ def convert(source: Path, destination: Path, scale_to_mm=1.0):
     point_ids = {}
     triangles = []
     max_weld_displacement = 0.0
-    original_volume = 0.0
+    volume_terms = []
+    volume_origin = None
     for raw_triangle in parse_triangles(data):
         tri = [tuple(coordinate * scale_to_mm for coordinate in point) for point in raw_triangle]
-        original_volume += sum(a * b for a, b in zip(tri[0], cross(tri[1], tri[2]))) / 6.0
+        if volume_origin is None:
+            volume_origin = tri[0]
+        # A local origin avoids cancellation of large translation-dependent
+        # terms (a 1 mm part can be positioned millions of millimetres away).
+        local = [point_sub(point, volume_origin) for point in tri]
+        volume_terms.append(sum(a * b for a, b in zip(local[0], cross(local[1], local[2]))) / 6.0)
         indices = []
         for p in tri:
             if not all(math.isfinite(v) for v in p):
@@ -120,6 +136,7 @@ def convert(source: Path, destination: Path, scale_to_mm=1.0):
         unit(cross(point_sub(points[indices[1]], points[indices[0]]), point_sub(points[indices[2]], points[indices[0]])))
         triangles.append(tuple(indices))
 
+    original_volume = math.fsum(volume_terms)
     if max_weld_displacement > 1e-8:
         raise ValueError("Vertex weld exceeded intended numerical-noise tolerance")
     edges = Counter(tuple(sorted((t[j], t[(j+1) % 3]))) for t in triangles for j in range(3))
@@ -128,6 +145,24 @@ def convert(source: Path, destination: Path, scale_to_mm=1.0):
         raise ValueError("Mesh is not a closed 2-manifold")
     if any(directed[(a, b)] != 1 or directed[(b, a)] != 1 for a, b in edges):
         raise ValueError("Mesh orientation is inconsistent")
+    # Two faces per edge is necessary but not sufficient for a 2-manifold:
+    # shells can touch at a vertex. Each vertex's link must be one cycle.
+    vertex_links = defaultdict(lambda: defaultdict(set))
+    for triangle in triangles:
+        for j, vertex in enumerate(triangle):
+            left, right = triangle[(j+1) % 3], triangle[(j+2) % 3]
+            vertex_links[vertex][left].add(right)
+            vertex_links[vertex][right].add(left)
+    for link in vertex_links.values():
+        seen = set()
+        pending_link = [next(iter(link))]
+        while pending_link:
+            vertex = pending_link.pop()
+            if vertex not in seen:
+                seen.add(vertex)
+                pending_link.extend(link[vertex] - seen)
+        if len(seen) != len(link) or any(len(neighbors) != 2 for neighbors in link.values()):
+            raise ValueError('Mesh has a non-manifold vertex')
     adjacency = defaultdict(set)
     for a, b in edges:
         adjacency[a].add(b)

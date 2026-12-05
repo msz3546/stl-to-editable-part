@@ -47,28 +47,42 @@ def mesh_identity(args, source):
 
 
 def mesh_stage(args, source, work, identity):
-    step = work / "geometry.step"
-    report_path = work / "geometry.json"
-    request_path = work / "mesh-request.json"
-    if any(path.exists() for path in (step, report_path, request_path)):
+    # Read pre-transactional caches in place, without deleting or replacing them.
+    names = ("geometry.step", "geometry.json", "mesh-request.json")
+    legacy = any((work / name).exists() for name in names)
+    cache = work if legacy else work / "mesh-stage"
+    step, report_path, request_path = (cache / name for name in names)
+    if legacy or cache.exists():
         if not all(path.is_file() for path in (step, report_path, request_path)):
             raise ValueError("Incomplete mesh stage. Use a new work directory.")
         if read_json(request_path) != identity:
             raise ValueError("Existing mesh stage has a different source or geometry options. Use a new work directory.")
         report = read_json(report_path)
-        if report["step_sha256"] != hash_file(step) or report["mesh"]["source_sha256"] != identity["source_sha256"]:
+        if (not isinstance(report, dict) or not isinstance(report.get("mesh"), dict)
+                or not isinstance(report.get("hole_status"), str)):
+            raise ValueError("Invalid mesh stage report. Use a new work directory.")
+        if report.get("step_sha256") != hash_file(step) or report["mesh"].get("source_sha256") != identity["source_sha256"]:
             raise ValueError("Mesh stage geometry or report no longer matches its recorded hash.")
+        baseline_measurements(report)
         return step, report
 
     print("Preparing closed geometry from STL", flush=True)
-    report = prepare_mesh(SimpleNamespace(
-        input=source, output=step, units=args.units, holes=args.holes,
-        hole_diameter_mm=args.hole_diameter_mm, ocp_path=args.ocp_path, report=report_path,
-    ))
-    if report["mesh"]["source_sha256"] != identity["source_sha256"]:
-        raise ValueError("The source STL changed while preparing the mesh. Use a new work directory.")
-    with request_path.open("x", encoding="utf-8") as stream:
-        json.dump(identity, stream, indent=2)
+    # Commit all three files with one directory rename. A failed conversion or a
+    # killed process leaves only an uncommitted temporary directory; a retry can
+    # start normally and never has to remove potentially user-owned work files.
+    with tempfile.TemporaryDirectory(prefix=".mesh-stage-", dir=work) as temporary:
+        staged = Path(temporary)
+        report = prepare_mesh(SimpleNamespace(
+            input=source, output=staged / names[0], units=args.units, holes=args.holes,
+            hole_diameter_mm=args.hole_diameter_mm, ocp_path=args.ocp_path, report=staged / names[1],
+        ))
+        if report["mesh"]["source_sha256"] != identity["source_sha256"]:
+            raise ValueError("The source STL changed while preparing the mesh. Use a new work directory.")
+        report["output"] = str(step)
+        (staged / names[1]).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        with (staged / names[2]).open("x", encoding="utf-8") as stream:
+            json.dump(identity, stream, indent=2)
+        staged.rename(cache)
     return step, report
 
 
@@ -100,21 +114,35 @@ def sw(args, job, mode, log_name, **parameters):
     return log.read_text(encoding="utf-8", errors="replace")
 
 
+def baseline_measurements(report):
+    try:
+        expected = report["round_trip"]
+        bounds = expected["bounds_mm"]
+        volume = expected["volume_mm3"]
+        valid_number = lambda v: type(v) in (int, float) and math.isfinite(v)
+        if (len(bounds) != 3 or not valid_number(volume) or volume <= 0
+                or any(len(axis) != 2 or not all(valid_number(v) for v in axis)
+                       or axis[0] >= axis[1] for axis in bounds)):
+            raise ValueError("Invalid measurements")
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Invalid baseline measurements in the geometry report.") from error
+    return [axis[end] for end in (0, 1) for axis in bounds], volume
+
+
 def verify_import(log, report, bounds_tolerance, volume_tolerance):
     solids = re.findall(r"^solid_count=(\d+)\s*$", log, re.M)
     bounds = re.findall(r"^bounds_mm=([^\r\n]+)", log, re.M)
     volume = re.findall(r"^volume_mm3=([^\r\n]+)", log, re.M)
     if not solids or solids[-1] != "1" or not bounds or not volume:
         raise ValueError("SolidWorks did not report a measurable imported solid.")
-    expected = report["round_trip"]
-    xyz_bounds = [axis[end_index] for end_index in (0, 1) for axis in expected["bounds_mm"]]
+    xyz_bounds, expected_volume = baseline_measurements(report)
     native_bounds = list(map(float, bounds[-1].split(",")))
     native_volume = float(volume[-1])
     if len(native_bounds) != 6 or not all(math.isfinite(v) for v in [*native_bounds, native_volume]):
         raise ValueError("Invalid measurements for SolidWorks import.")
     if max(abs(a - b) for a, b in zip(native_bounds, xyz_bounds)) > bounds_tolerance:
         raise ValueError("SolidWorks import bounds differ from the working STEP.")
-    if abs(native_volume - expected["volume_mm3"]) > volume_tolerance:
+    if abs(native_volume - expected_volume) > volume_tolerance:
         raise ValueError("SolidWorks import volume differs from the working STEP.")
 
 
@@ -249,7 +277,7 @@ def main():
             work.mkdir(parents=True, exist_ok=True)
             step, report = mesh_stage(args, source, work, identity)
             if args.prepare_only:
-                print(json.dumps({"step": str(step), "geometry_report": str(work / "geometry.json"),
+                print(json.dumps({"step": str(step), "geometry_report": str(step.with_suffix(".json")),
                                   "input_units": args.units, "hole_status": report["hole_status"]},
                                  ensure_ascii=False, indent=2))
                 return

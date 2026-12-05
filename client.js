@@ -485,10 +485,8 @@ Requirements: inspect the input and dependencies first; recover planar faces and
 
           function buildPrompt() {
             const target = output.trim() || t('outputDefault')
-            return t('promptTemplate')
-              .replace(/\{path\}/g, () => path.trim())
-              .replace(/\{unit\}/g, () => unitLabel)
-              .replace(/\{output\}/g, () => target)
+            const values = { path: path.trim(), unit: unitLabel, output: target }
+            return t('promptTemplate').replace(/\{(path|unit|output)\}/g, (_match, key) => values[key])
           }
 
           function requirePath() {
@@ -497,7 +495,7 @@ Requirements: inspect the input and dependencies first; recover planar faces and
             return false
           }
 
-          function openSession() {
+          async function openSession() {
             if (!requirePath()) return
             const workspace = ctx.get('uiWorkspace')
             if (!workspace || typeof workspace.startSession !== 'function') {
@@ -505,7 +503,7 @@ Requirements: inspect the input and dependencies first; recover planar faces and
               return
             }
             try {
-              workspace.startSession(undefined, {
+              await workspace.startSession(undefined, {
                 prompt: buildPrompt(),
                 whenDraftExists: 'append',
               })
@@ -609,9 +607,9 @@ Requirements: inspect the input and dependencies first; recover planar faces and
                     'form',
                     {
                       className: 'stl2p-form',
-                      onSubmit: (event) => {
+                      onSubmit: async (event) => {
                         event.preventDefault()
-                        openSession()
+                        await openSession()
                       },
                     },
                     h(

@@ -6,10 +6,10 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ## 续接任务
 
-`--prepare-only` 在 `--work-dir` 生成供测量的 `geometry.step`、`geometry.json` 和记录源 STL 哈希、单位及孔处理选项的 `mesh-request.json`。准备过程可独立运行。实测后用相同源与选项加 `--plan`，重用中间 STEP。变更单位、孔径或输入后使用新的工作目录。
+`--prepare-only` 在 `--work-dir/mesh-stage/` 生成供测量的 `geometry.step`、`geometry.json` 和记录源 STL 哈希、单位及孔处理选项的 `mesh-request.json`。三个文件在临时目录完整生成后一起提交；准备失败或进程中断后可以直接重试。以命令输出中的 `step` 和 `geometry_report` 路径为准。旧版本工作目录中的完整缓存仍可原地复用；已有不完整的旧缓存不会被自动删除，请换新工作目录。准备过程可独立运行。实测后用相同源与选项加 `--plan`，重用中间 STEP。变更单位、孔径或输入后使用新的工作目录。
 
 - `--holes auto` 尝试恢复脚本支持的圆孔。 `--holes require` 适合明确必须恢复的可识别直通孔。 `--hole-diameter-mm` 只在原孔实测与指定直径吻合时采用。 `--holes keep` 保留源孔分面作为工作几何。若用户明确要求平滑孔或圆角，检查 `geometry.json` 与实际 B-Rep，继续重建仍有分面的指定位置。
-- 若脚本在 STEP 导入处停止，从本机桌面打开该工作目录的 `geometry.step`，保存为 `imported.SLDPRT`，以相同参数加 `--imported-part imported.SLDPRT` 重跑。脚本在工作副本上断开 3D Interconnect 链接，并核对导入实体与 STEP 的外包尺寸和体积。不要把另一件形状相近的零件当作基线。
+- 若脚本在 STEP 导入处停止，从本机桌面打开准备命令输出的 `step` 文件，保存为 `imported.SLDPRT`，以相同参数加 `--imported-part imported.SLDPRT` 重跑。脚本在工作副本上断开 3D Interconnect 链接，并核对导入实体与 STEP 的外包尺寸和体积。不要把另一件形状相近的零件当作基线。
 - 从工作 STEP 测量轮廓并写建模计划。用 `--plan plan.json` 重建，有指定模板时加 `--template part.prtdot`。每次原生尝试有自己的 `native-*` 子目录，包含独立基线、运行日志和验证预览。
 - 如果模型已有经过实测验证的复杂曲面基线，或需要旋转、放样、钣金、多实体等超出这条脚本路线的特征，直接使用本技能的 SolidWorks 辅助脚本或原生 CAD 操作。保持源网格、曲面基线和交付零件之间可核验的几何对应。
 
