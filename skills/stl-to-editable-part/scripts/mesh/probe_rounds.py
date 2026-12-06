@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from faceted_step import parse_triangles
+from faceted_step import check_vertex_links, parse_triangles
 
 
 UNITS = {'mm': 1, 'cm': 10, 'm': 1000, 'in': 25.4, 'ft': 304.8}
@@ -44,6 +44,7 @@ def mesh_geometry(path, scale):
             owners[min(start, end), max(start, end)].append((face, start < end))
     if any(len(pair) != 2 or pair[0][1] == pair[1][1] for pair in owners.values()):
         raise ValueError('STL must be a closed and consistently oriented mesh')
+    check_vertex_links(triangles)
     adjacency = defaultdict(set)
     pairs = set()
     for ((left, _), (right, _)) in owners.values():

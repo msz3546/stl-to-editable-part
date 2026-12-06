@@ -102,6 +102,26 @@ def parse_triangles(data):
         raise ValueError('ASCII STL has no triangles')
 
 
+def check_vertex_links(triangles):
+    """Require each vertex's incident triangles to form one manifold fan."""
+    vertex_links = defaultdict(lambda: defaultdict(set))
+    for triangle in triangles:
+        for j, vertex in enumerate(triangle):
+            left, right = triangle[(j+1) % 3], triangle[(j+2) % 3]
+            vertex_links[vertex][left].add(right)
+            vertex_links[vertex][right].add(left)
+    for link in vertex_links.values():
+        seen = set()
+        pending_link = [next(iter(link))]
+        while pending_link:
+            vertex = pending_link.pop()
+            if vertex not in seen:
+                seen.add(vertex)
+                pending_link.extend(link[vertex] - seen)
+        if len(seen) != len(link) or any(len(neighbors) != 2 for neighbors in link.values()):
+            raise ValueError('Mesh has a non-manifold vertex')
+
+
 def convert(source: Path, destination: Path, scale_to_mm=1.0):
     data = source.read_bytes()
 
@@ -147,22 +167,7 @@ def convert(source: Path, destination: Path, scale_to_mm=1.0):
         raise ValueError("Mesh orientation is inconsistent")
     # Two faces per edge is necessary but not sufficient for a 2-manifold:
     # shells can touch at a vertex. Each vertex's link must be one cycle.
-    vertex_links = defaultdict(lambda: defaultdict(set))
-    for triangle in triangles:
-        for j, vertex in enumerate(triangle):
-            left, right = triangle[(j+1) % 3], triangle[(j+2) % 3]
-            vertex_links[vertex][left].add(right)
-            vertex_links[vertex][right].add(left)
-    for link in vertex_links.values():
-        seen = set()
-        pending_link = [next(iter(link))]
-        while pending_link:
-            vertex = pending_link.pop()
-            if vertex not in seen:
-                seen.add(vertex)
-                pending_link.extend(link[vertex] - seen)
-        if len(seen) != len(link) or any(len(neighbors) != 2 for neighbors in link.values()):
-            raise ValueError('Mesh has a non-manifold vertex')
+    check_vertex_links(triangles)
     adjacency = defaultdict(set)
     for a, b in edges:
         adjacency[a].add(b)
