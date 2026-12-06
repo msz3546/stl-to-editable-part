@@ -48,10 +48,14 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 默认包围盒允许差 0.001 mm，体积及双向布尔差容差 0.01 mm³。先按源 STL 精度、真实几何变化及用户需求判断是否调整，记录依据。适用情况下核对最终孔轴、直径、深度、圆角半径和连接。回读通过后只交付最终 SLDPRT。
 
+直接调用 `solidworks-part.ps1 -Mode Validate` 或 `-Mode RebuildValidate` 时也会默认选择代表性驱动尺寸；省略或传入空的 `-EditDimension` 不会跳过尺寸验收。可显式指定尺寸名。供后续脚本解析的边界、体积及圆柱参数日志始终使用小数点，不受 Windows 区域设置影响。
+
 ## 原生验收回归测试
 
-运行 "python -m unittest discover -s tests -p test_native_validation.py -v"。测试在 Windows .NET Framework 编译器下抽取并执行实际 C# 验收方法，使用 API 替身；它不验证 SolidWorks COM 绑定、完整互操作编译或真实几何内核，仍需本机 SolidWorks 实测。
+运行 `python -m unittest discover -s tests -p "test_native*.py" -v`。测试在 Windows .NET Framework 编译器下抽取并执行实际 C# 验收方法和入口，使用 API 替身，并覆盖小数逗号区域设置及默认尺寸验收；它不验证 SolidWorks COM 绑定、完整互操作编译或真实几何内核，仍需本机 SolidWorks 实测。
 
 ## SolidWorks 2025 SP5 实机回归
 
 2026-12-05 在 SolidWorks 2025 SP5.0（33.5.0）上以 30×20×6 mm 偏置通孔板完成实机回归。孔中心从 X=10 mm 改至 9.5 mm 时总体积保持不变，双向实体差约 23.93735 mm³，修复后可通过驱动验收。恢复后尺寸回读正确、双向实体差为 0；孔径修改、无变化拒绝、保存重开及 RebuildValidate 流程通过。NaN 和异常恢复分支另有 API 替身回归，其他版本和零件仍按任务验证。
+
+2026-12-06 使用同一合成通孔板的独立副本，在 SolidWorks 2025 SP5.0 上以 `de-DE` 数字格式直接运行 `Validate`，省略 `-EditDimension`。默认尺寸试改、读回及几何恢复检查通过；边界、体积和圆柱参数日志仍使用小数点，可由 Python 导入检查读取。NaN 拒绝和其他入口参数分支继续由回归测试覆盖。
