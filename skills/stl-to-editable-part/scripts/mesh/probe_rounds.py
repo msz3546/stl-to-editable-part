@@ -89,7 +89,11 @@ def probe(path, scale, tolerance):
         for left, right in sorted(pairs):
             if not (normal_mask[left] and normal_mask[right]):
                 continue
-            if not 0.9 < normals[left] @ normals[right] < 0.9999:
+            # Fine cylindrical facets can have a dot product arbitrarily close
+            # to one. Exclude coplanar pairs by numerical parallelism instead
+            # of imposing a minimum tessellation angle.
+            if (normals[left] @ normals[right] <= 0.9
+                    or np.linalg.norm(np.cross(normals[left], normals[right])) <= 1e-8):
                 continue
             points = section_points(plane[triangles[[left, right]].ravel()], tolerance)
             if len(points) != 3:

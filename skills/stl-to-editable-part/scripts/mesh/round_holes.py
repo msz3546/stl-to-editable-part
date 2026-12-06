@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from step_core import measurements, subshapes
+from step_core import measurements, require_finite_measurements, subshapes
 
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -187,10 +187,12 @@ def rebuild(faces_with_rims, other_faces, holes):
 
 
 def verify(shape, original, holes, removed):
+    require_finite_measurements(original)
     metrics = measurements(shape)
     props = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, props, 1e-10, True, False)
     metrics['volume_mm3'] = props.Mass()
+    require_finite_measurements(metrics)
     if not metrics['valid'] or metrics['solids'] != 1 or metrics['shells'] != 1:
         raise ValueError(f'Expected one valid solid: {metrics}')
     if metrics['faces'] != original['faces'] - sum(removed) + len(holes):

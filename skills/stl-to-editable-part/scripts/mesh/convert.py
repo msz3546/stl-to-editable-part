@@ -108,7 +108,7 @@ def convert(args):
     }
     if report_path:
         with report_path.open('x', encoding='utf-8') as stream:
-            json.dump(report, stream, ensure_ascii=False, indent=2)
+            json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
     return report
 
 
@@ -129,7 +129,7 @@ def main():
         result = convert(args)
     except (OSError, ImportError, ValueError, RuntimeError) as error:
         parser.exit(1, f'STL conversion failed: {error}\n')
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':

@@ -1,6 +1,8 @@
 """STEP import and geometry checks shared by the converter."""
 from __future__ import annotations
 
+import math
+
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -53,13 +55,36 @@ def measurements(shape):
     else:
         BRepBndLib.Add_s(shape, box, False)
     bb = box.Get()
-    return {"valid": bool(BRepCheck_Analyzer(shape).IsValid()), "solids": count_unique(shape, TopAbs_SOLID), "shells": count_unique(shape, TopAbs_SHELL), "faces": count_unique(shape, TopAbs_FACE), "edges": count_unique(shape, TopAbs_EDGE), "vertices": count_unique(shape, TopAbs_VERTEX), "volume_mm3": props.Mass(), "bounds_mm": [[bb[i], bb[i + 3]] for i in range(3)]}
+    result = {"valid": bool(BRepCheck_Analyzer(shape).IsValid()), "solids": count_unique(shape, TopAbs_SOLID), "shells": count_unique(shape, TopAbs_SHELL), "faces": count_unique(shape, TopAbs_FACE), "edges": count_unique(shape, TopAbs_EDGE), "vertices": count_unique(shape, TopAbs_VERTEX), "volume_mm3": props.Mass(), "bounds_mm": [[bb[i], bb[i + 3]] for i in range(3)]}
+    require_finite_measurements(result)
+    return result
+
+
+def require_finite_measurements(metrics):
+    """Fail closed before calculating errors or serializing kernel results."""
+    try:
+        volume, bounds = metrics['volume_mm3'], metrics['bounds_mm']
+        finite = lambda value: type(value) in (int, float) and math.isfinite(value)
+        if (not finite(volume) or volume <= 0 or len(bounds) != 3
+                or any(len(axis) != 2 or not all(finite(value) for value in axis)
+                       or axis[0] >= axis[1] for axis in bounds)):
+            raise ValueError('Invalid volume or bounds')
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise ValueError('Geometry measurements need a positive finite volume and three finite increasing bounds') from error
 
 
 def check_measurements(actual, expected):
+    require_finite_measurements(actual)
+    try:
+        signed_volume = expected['source_signed_volume_mm3']
+        if type(signed_volume) not in (int, float):
+            raise ValueError('Invalid source volume')
+        wanted_volume = abs(signed_volume)
+        require_finite_measurements({'volume_mm3': wanted_volume, 'bounds_mm': expected['bounds_mm']})
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise ValueError('Invalid source mesh measurements') from error
     if not actual["valid"] or actual["solids"] != 1:
         raise RuntimeError(f"Expected one valid ordinary solid: {actual}")
-    wanted_volume = abs(expected["source_signed_volume_mm3"])
     delta = abs(actual["volume_mm3"] - wanted_volume)
     relative = delta / wanted_volume
     if relative > 1e-6:
