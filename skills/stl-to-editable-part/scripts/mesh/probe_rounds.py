@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import tempfile
 
 import numpy as np
 
@@ -13,6 +16,60 @@ from faceted_step import check_vertex_links, parse_triangles
 
 
 UNITS = {'mm': 1, 'cm': 10, 'm': 1000, 'in': 25.4, 'ft': 304.8}
+
+
+def _algorithm_fingerprint():
+    digest = hashlib.sha256()
+    for path in (Path(__file__), Path(__file__).with_name('faceted_step.py')):
+        digest.update(path.read_bytes())
+    digest.update(np.__version__.encode('ascii'))
+    return digest.hexdigest()
+
+
+def _json_bytes(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+
+
+def _reject_constant(value):
+    raise ValueError('Nonfinite JSON value: '+value)
+
+
+def probe_cached(path, scale, tolerance, cache_dir=None):
+    """Reuse a local probe only when source bytes, parameters and code match."""
+    if not all(math.isfinite(value) and value > 0 for value in (scale, tolerance)):
+        raise ValueError('Scale and tolerance must be finite and positive')
+    if cache_dir is None:
+        return probe(path, scale, tolerance)
+    identity = {'source_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                'scale_to_mm': float(scale), 'tolerance_mm': float(tolerance),
+                'algorithm_sha256': _algorithm_fingerprint(), 'schema_version': 1}
+    key = hashlib.sha256(_json_bytes(identity)).hexdigest()
+    cache_dir = Path(cache_dir)
+    cache_path = cache_dir/('probe-'+key+'.json')
+    try:
+        record = json.loads(cache_path.read_text(encoding='utf-8'), parse_constant=_reject_constant)
+        report = record['report']
+        if (record['input'] == identity and record['report_sha256'] == hashlib.sha256(_json_bytes(report)).hexdigest()
+                and isinstance(report, dict) and report.get('provenance') == identity
+                and type(report.get('triangles')) is int and report['triangles'] > 0
+                and isinstance(report.get('candidate_cylinders'), list)):
+            return dict(report, cache={'hit': True, 'key': key})
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    report = dict(probe(path, scale, tolerance), provenance=identity)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != identity['source_sha256']:
+        raise ValueError('Source STL changed during the probe')
+    record = {'input': identity, 'report': report, 'report_sha256': hashlib.sha256(_json_bytes(report)).hexdigest()}
+    payload = _json_bytes(record)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix='.probe-', suffix='.tmp', dir=cache_dir, delete=False) as stream:
+        temporary = Path(stream.name)
+        stream.write(payload)
+    try:
+        os.replace(temporary, cache_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return dict(report, cache={'hit': False, 'key': key})
 
 
 def fit_circle(points):
@@ -164,11 +221,12 @@ def main():
     parser.add_argument('input', type=Path)
     parser.add_argument('--units', choices=UNITS, default='mm')
     parser.add_argument('--tolerance-mm', type=float, default=3e-5)
+    parser.add_argument('--cache-dir', type=Path, help='reuse verified probe reports in this task-local directory')
     args = parser.parse_args()
     if not math.isfinite(args.tolerance_mm) or args.tolerance_mm <= 0:
         parser.error('tolerance must be finite and positive')
     try:
-        report = probe(args.input, UNITS[args.units], args.tolerance_mm)
+        report = probe_cached(args.input, UNITS[args.units], args.tolerance_mm, args.cache_dir)
     except (OSError, ValueError) as error:
         parser.exit(1, f'STL probe failed: {error}\n')
     print(json.dumps(report, indent=2, allow_nan=False))

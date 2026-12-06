@@ -25,7 +25,7 @@ def convert(args):
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
     from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 
-    from round_holes import find_holes, rebuild, verify as verify_cylinders
+    from round_holes import recover
     from step_core import check_measurements, measurements, read
 
     source = args.input.resolve(strict=True)
@@ -61,20 +61,18 @@ def convert(args):
 
         final_shape = merged
         holes = []
-        removed = []
+        recovery = None
         hole_status = 'polygonal geometry retained by request'
         if args.holes != 'keep':
             try:
-                planes, others, candidates = find_holes(merged, args.hole_diameter_mm)
-                rebuilt, removed = rebuild(planes, others, candidates)
-                verify_cylinders(rebuilt, merged_metrics, candidates, removed)
+                recovery = recover(merged, args.hole_diameter_mm, merged_metrics)
             except ValueError as error:
                 if args.holes == 'require' or args.hole_diameter_mm is not None:
                     raise
                 hole_status = f'cylinder reconstruction skipped: {error}'
             else:
-                final_shape = rebuilt
-                holes = candidates
+                final_shape = recovery.shape
+                holes = recovery.reports()
                 hole_status = 'verified analytic cylinders'
 
         staged = temporary / 'verified.step'
@@ -89,7 +87,7 @@ def convert(args):
             raise ValueError('STEP file write failed')
         reread = read(staged)
         if holes:
-            final_metrics = verify_cylinders(reread, merged_metrics, holes, removed)
+            final_metrics = recovery.verify_world(reread)
         else:
             final_metrics = measurements(reread)
             check_measurements(final_metrics, expected)

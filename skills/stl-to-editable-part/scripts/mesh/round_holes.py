@@ -26,12 +26,40 @@ from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
 
 @dataclass
 class Rim:
-    y: float
-    center: np.ndarray  # x, z
+    center: np.ndarray  # World coordinates in mm; only fitting uses local UV.
     radius: float
     max_error: float
     area: float
     points: np.ndarray
+
+
+@dataclass
+class HoleRecovery:
+    shape: object
+    original: dict
+    holes: list
+    removed: list
+
+    def verify_world(self, shape):
+        return verify(shape, self.original, self.holes, self.removed)
+
+    def reports(self):
+        result = []
+        for hole in self.holes:
+            record = {key: value for key, value in hole.items()
+                      if key not in ('original_rim_vertices', 'transverse')}
+            start, end, axis = (np.asarray(hole[key]) for key in ('start_mm', 'end_mm', 'axis_direction'))
+            if np.linalg.norm(axis-np.array([0., 1., 0.])) < 1e-8:
+                record.update(x=float(start[0]), z=float(start[2]), y0=float(start[1]), y1=float(end[1]))
+            result.append(record)
+        return result
+
+
+def transverse_basis(axis):
+    u = np.eye(3)[int(np.argmin(abs(axis)))]
+    u -= axis*(u @ axis)
+    u /= np.linalg.norm(u)
+    return u, np.cross(u, axis)
 
 
 def vertex_points(shape):
@@ -39,72 +67,84 @@ def vertex_points(shape):
     return np.array([BRep_Tool.Pnt_s(vertex).Coord() for vertex in vertices])
 
 
-def fit_rim(wire):
+def fit_rim(wire, axis):
     points = np.unique(np.round(vertex_points(wire), 8), axis=0)
-    if len(points) < 12 or np.ptp(points[:, 1]) > 1e-6:
-        raise ValueError('Expected one polygonal loop normal to Y')
-    planar_points = points[:, [0, 2]]
-    average = planar_points.mean(axis=0)
-    local = planar_points - average
-    x, z = local.T
-    rhs = x*x + z*z
-    fit, _, rank, _ = np.linalg.lstsq(np.column_stack([2*x, 2*z, np.ones(len(x))]), rhs, rcond=None)
+    if len(points) < 12:
+        raise ValueError('Expected one polygonal loop with at least 12 rim vertices')
+    origin = points.mean(axis=0)
+    local = points-origin
+    if np.ptp(local @ axis) > 1e-6:
+        raise ValueError('Hole rim is not planar and normal to its axis')
+    u, v = transverse_basis(axis)
+    planar = np.column_stack((local @ u, local @ v))
+    x, z = planar.T
+    fit, _, rank, _ = np.linalg.lstsq(np.column_stack([2*x, 2*z, np.ones(len(x))]), x*x+z*z, rcond=None)
     if rank != 3:
         raise ValueError('Rim vertices do not define a circle')
-    center = average + fit[:2]
-    radius = float(math.sqrt(fit[2] + fit[:2] @ fit[:2]))
-    radial_error = float(np.max(np.abs(np.linalg.norm(planar_points-center, axis=1)-radius)))
+    radius = float(math.sqrt(fit[2]+fit[:2] @ fit[:2]))
+    centered = planar-fit[:2]
+    radial_error = float(np.max(np.abs(np.linalg.norm(centered, axis=1)-radius)))
     if radial_error > 2e-5:
         raise ValueError(f'Rim is not circular within 0.00002 mm: {radial_error}')
-    angles = np.arctan2(planar_points[:, 1] - center[1], planar_points[:, 0] - center[0])
+    angles = np.arctan2(centered[:, 1], centered[:, 0])
     sorted_angles = np.sort(angles)
-    gaps = np.diff(np.r_[sorted_angles, sorted_angles[0]+2*math.pi])
-    if np.max(gaps) > math.pi/3:
+    if np.max(np.diff(np.r_[sorted_angles, sorted_angles[0]+2*math.pi])) > math.pi/3:
         raise ValueError('Hole rim does not cover the full circumference')
-    polygon = (planar_points - center)[np.argsort(angles)]
-    xp, zp = polygon.T
-    area = float(abs(xp @ np.roll(zp, -1) - zp @ np.roll(xp, -1)) / 2)
-    return Rim(float(points[:, 1].mean()), center, radius, radial_error, area, points)
+    xp, zp = centered[np.argsort(angles)].T
+    area = float(abs(xp @ np.roll(zp, -1)-zp @ np.roll(xp, -1))/2)
+    return Rim(origin+u*fit[0]+v*fit[1], radius, radial_error, area, points)
 
 
 def find_holes(shape, diameter_mm=None):
-    faces_with_rims = []
-    other_faces = []
+    faces_with_rims, other_faces = [], []
+    axis = None
     for item in subshapes(shape, TopAbs_FACE):
         face = TopoDS.Face_s(item)
         wires = [TopoDS.Wire_s(wire) for wire in subshapes(face, TopAbs_WIRE)]
         if len(wires) == 1:
             other_faces.append(face)
             continue
-        adapter = BRepAdaptor_Surface(face)
-        if adapter.GetType() != GeomAbs_Plane or abs(adapter.Plane().Axis().Direction().Y()) < 0.999999:
-            raise ValueError('Found an unexpected surface with inner wires')
+        adaptor = BRepAdaptor_Surface(face)
+        if adaptor.GetType() != GeomAbs_Plane:
+            raise ValueError('Expected planar faces around the hole openings')
+        normal = np.asarray(adaptor.Plane().Axis().Direction().Coord(), dtype=float)
+        if axis is None:
+            axis = normal.copy()
+            if axis[int(np.argmax(abs(axis)))] < 0:
+                axis *= -1
+            axis /= np.linalg.norm(axis)
+        elif abs(normal @ axis) < 1-1e-10:
+            raise ValueError('Expected parallel planes with one shared hole-axis direction')
         outer = BRepTools.OuterWire_s(face)
-        rims = [fit_rim(wire) for wire in wires if not wire.IsSame(outer)]
+        rims = [fit_rim(wire, axis) for wire in wires if not wire.IsSame(outer)]
         faces_with_rims.append((face, rims))
     if not faces_with_rims:
         raise ValueError('No fully enclosed hole rims found')
     if len(faces_with_rims) != 2 or len(faces_with_rims[0][1]) != len(faces_with_rims[1][1]):
         raise ValueError('Expected two planes with matching counts of hole rims')
-    faces_with_rims.sort(key=lambda item: item[1][0].y)
+    faces_with_rims.sort(key=lambda item: item[1][0].center @ axis)
     (_, low_rims), (_, high_rims) = faces_with_rims
-    holes = []
-    unmatched = set(range(len(high_rims)))
+    holes, unmatched = [], set(range(len(high_rims)))
+    def transverse_distance(first, second):
+        delta = first-second
+        return np.linalg.norm(delta-axis*(delta @ axis))
     for low in low_rims:
-        index = min(unmatched, key=lambda i: np.linalg.norm(low.center-high_rims[i].center))
+        index = min(unmatched, key=lambda i: transverse_distance(low.center, high_rims[i].center))
         high = high_rims[index]
         unmatched.remove(index)
-        if high.y <= low.y or np.linalg.norm(low.center-high.center) > 2e-5 or abs(low.radius-high.radius) > 2e-5:
+        depth = float((high.center-low.center) @ axis)
+        if depth <= 0 or transverse_distance(low.center, high.center) > 2e-5 or abs(low.radius-high.radius) > 2e-5:
             raise ValueError('Hole end loops do not describe the same straight cylinder')
-        center = ((low.center + high.center)/2).tolist()
-        radius = (low.radius + high.radius)/2
+        start = low.center+(high.center-low.center-axis*depth)/2
+        end = start+axis*depth
+        radius = (low.radius+high.radius)/2
         if diameter_mm is not None:
-            if abs(2*radius - diameter_mm) > 2e-5:
+            if abs(2*radius-diameter_mm) > 2e-5:
                 raise ValueError(f'Requested diameter {diameter_mm:g} mm disagrees with fitted diameter {2*radius:g} mm')
             radius = diameter_mm/2
-        holes.append({'x': center[0], 'z': center[1], 'y0': low.y, 'y1': high.y,
-                      'radius': radius, 'max_fit_error': max(low.max_error, high.max_error),
-                      'poly_area': (low.area+high.area)/2,
+        holes.append({'start_mm': start.tolist(), 'end_mm': end.tolist(), 'axis_direction': axis.tolist(),
+                      'radius': radius, 'depth_mm': depth, 'max_fit_error': max(low.max_error, high.max_error),
+                      'poly_area': (low.area+high.area)/2, 'transverse': transverse_basis(axis)[0],
                       'original_rim_vertices': np.concatenate([low.points, high.points])})
     return faces_with_rims, other_faces, holes
 
@@ -115,7 +155,8 @@ def replacement_plane(face, rims, holes):
     normal = plane.Axis().Direction()
     into_hole = gp_Dir(-normal.X(), -normal.Y(), -normal.Z())
     for hole in holes:
-        origin = gp_Pnt(hole['x'], rims[0].y, hole['z'])
+        ends = (hole['start_mm'], hole['end_mm'])
+        origin = gp_Pnt(*min(ends, key=lambda p: plane.Distance(gp_Pnt(*p))))
         edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(origin, into_hole), hole['radius'])).Edge()
         maker.Add(BRepBuilderAPI_MakeWire(edge).Wire())
     result = maker.Face()
@@ -127,9 +168,8 @@ def replacement_plane(face, rims, holes):
 
 
 def cylinder_wall(hole):
-    start = gp_Pnt(hole['x'], hole['y0'], hole['z'])
-    axis = gp_Ax2(start, gp_Dir(0, 1, 0))
-    cylinder = BRepPrimAPI_MakeCylinder(axis, hole['radius'], hole['y1']-hole['y0']).Shape()
+    axis = gp_Ax2(gp_Pnt(*hole['start_mm']), gp_Dir(*hole['axis_direction']))
+    cylinder = BRepPrimAPI_MakeCylinder(axis, hole['radius'], hole['depth_mm']).Shape()
     for item in subshapes(cylinder, TopAbs_FACE):
         face = TopoDS.Face_s(item)
         if BRepAdaptor_Surface(face).GetType() == GeomAbs_Cylinder:
@@ -150,23 +190,25 @@ def rebuild(faces_with_rims, other_faces, holes):
             if np.all(np.min(np.linalg.norm(deltas, axis=2), axis=1) < 1e-6):
                 matching.append(index)
         if matching:
-            if len(matching) != 1 or np.ptp(points[:, 1]) < 1e-6:
+            if len(matching) != 1 or np.ptp((points-points[0]) @ holes[matching[0]]['axis_direction']) < 1e-6:
                 raise ValueError('Ambiguous polygonal hole wall')
             index = matching[0]
             removed[index] += 1
             properties = GProp_GProps()
             BRepGProp.SurfaceProperties_s(face, properties)
-            normal_x = BRepAdaptor_Surface(face).Plane().Axis().Direction().X()
+            normal = np.asarray(BRepAdaptor_Surface(face).Plane().Axis().Direction().Coord())
             if face.Orientation() == TopAbs_REVERSED:
-                normal_x = -normal_x
-            # Flux of (x-center_x, 0, 0) gives void volume. The two Y-normal caps contribute zero.
-            old_void_volumes[index] -= properties.Mass() * (properties.CentreOfMass().X() - holes[index]['x']) * normal_x
+                normal = -normal
+            u = holes[index]['transverse']
+            center = np.asarray(properties.CentreOfMass().Coord())
+            # F=u*((p-start).u) has divergence one; the axial caps contribute zero.
+            old_void_volumes[index] -= properties.Mass()*((center-holes[index]['start_mm']) @ u)*(normal @ u)
         else:
             sewing.Add(face)
     for count, volume, hole in zip(removed, old_void_volumes, holes):
         if count < 12:
             raise ValueError(f'Incomplete wall identification: {removed}')
-        approximate_volume = hole['poly_area'] * (hole['y1']-hole['y0'])
+        approximate_volume = hole['poly_area']*hole['depth_mm']
         if abs(volume-approximate_volume) > 0.05:
             raise ValueError(f'Unexpected volume for source hole: {volume}')
         hole['original_void_mm3'] = volume
@@ -200,7 +242,7 @@ def verify(shape, original, holes, removed):
     bounds_delta = np.max(np.abs(np.array(metrics['bounds_mm']) - original['bounds_mm']))
     if bounds_delta > 1e-6:
         raise ValueError(f'Outer bounds changed by {bounds_delta} mm')
-    expected_loss = sum(math.pi * h['radius']**2 * (h['y1']-h['y0']) - h['original_void_mm3'] for h in holes)
+    expected_loss = sum(math.pi*h['radius']**2*h['depth_mm'] - h['original_void_mm3'] for h in holes)
     volume_loss = original['volume_mm3'] - metrics['volume_mm3']
     if abs(volume_loss-expected_loss) > 0.001:
         raise ValueError(f'Volume change {volume_loss} differs from expected loss {expected_loss}')
@@ -213,20 +255,35 @@ def verify(shape, original, holes, removed):
                 raise ValueError('Unexpected surface type')
             continue
         cylinder = adaptor.Cylinder()
-        axis = cylinder.Axis().Direction()
-        if abs(axis.Y()) < 0.999999 or abs(adaptor.LastUParameter()-adaptor.FirstUParameter()-2*math.pi) > 1e-7:
-            raise ValueError('Hole wall is not a complete cylinder along Y')
-        center = cylinder.Location()
-        cylinders.append((center.X(), center.Z(), cylinder.Radius(), adaptor.LastVParameter()-adaptor.FirstVParameter()))
+        axis = np.asarray(cylinder.Axis().Direction().Coord())
+        if abs(adaptor.LastUParameter()-adaptor.FirstUParameter()-2*math.pi) > 1e-7:
+            raise ValueError('Hole wall is not a complete cylinder')
+        location = np.asarray(cylinder.Location().Coord())
+        ends = [location+axis*v for v in (adaptor.FirstVParameter(), adaptor.LastVParameter())]
+        cylinders.append((axis, cylinder.Radius(), ends))
     if len(cylinders) != len(holes):
         raise ValueError(f'Expected {len(holes)} complete cylinder faces, received {len(cylinders)}')
     for hole in holes:
-        target = (hole['x'], hole['z'], hole['radius'], hole['y1']-hole['y0'])
-        if not any(np.max(np.abs(np.array(cylinder) - target)) < 1e-6 for cylinder in cylinders):
-            raise ValueError(f'Circular wall does not match fitted hole {target}')
-        center = gp_Pnt(hole['x'], (hole['y0']+hole['y1'])/2, hole['z'])
-        if BRepClass3d_SolidClassifier(shape, center, 1e-7).State() != TopAbs_OUT:
+        def matches(candidate):
+            axis, radius, ends = candidate
+            if abs(axis @ hole['axis_direction']) < 1-1e-8 or abs(radius-hole['radius']) > 1e-6:
+                return False
+            target = (hole['start_mm'], hole['end_mm'])
+            return min(max(np.linalg.norm(a-np.asarray(b)) for a, b in zip(ends, order))
+                       for order in (target, target[::-1])) < 1e-6
+        if not any(matches(candidate) for candidate in cylinders):
+            raise ValueError('Circular wall does not match the fitted hole axis, radius and endpoints')
+        center = (np.asarray(hole['start_mm'])+hole['end_mm'])/2
+        if BRepClass3d_SolidClassifier(shape, gp_Pnt(*center), 1e-7).State() != TopAbs_OUT:
             raise ValueError('Hole center is not open')
     metrics.update(cylinder_count=len(cylinders), max_bounds_change_mm=float(bounds_delta), volume_loss_mm3=volume_loss,
                    expected_loss_mm3=expected_loss)
     return metrics
+
+
+def recover(shape, diameter_mm=None, original=None):
+    original = measurements(shape) if original is None else original
+    planes, others, holes = find_holes(shape, diameter_mm)
+    rebuilt, removed = rebuild(planes, others, holes)
+    verify(rebuilt, original, holes, removed)
+    return HoleRecovery(rebuilt, original, holes, removed)
