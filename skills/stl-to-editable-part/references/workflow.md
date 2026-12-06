@@ -9,6 +9,7 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 `--prepare-only` 在 `--work-dir/mesh-stage/` 生成供测量的 `geometry.step`、`geometry.json` 和记录源 STL 哈希、单位及孔处理选项的 `mesh-request.json`。三个文件在临时目录完整生成后一起提交；准备失败或进程中断后可以直接重试。以命令输出中的 `step` 和 `geometry_report` 路径为准。旧版本工作目录中的完整缓存仍可原地复用；已有不完整的旧缓存不会被自动删除，请换新工作目录。准备过程可独立运行。实测后用相同源与选项加 `--plan`，重用中间 STEP。变更单位、孔径或输入后使用新的工作目录。
 
 - `--holes auto` 尝试恢复脚本支持的圆孔。 `--holes require` 适合明确必须恢复的可识别直通孔。 `--hole-diameter-mm` 只在原孔实测与指定直径吻合时采用。 `--holes keep` 保留源孔分面作为工作几何。若用户明确要求平滑孔或圆角，检查 `geometry.json` 与实际 B-Rep，继续重建仍有分面的指定位置。
+- 自动恢复支持两张平行开口面之间、单组轴向的直通孔，包括斜轴；原生 `plan.json` 的拉伸仍限 X/Y/Z 基准面。孔报告提供世界坐标的 `start_mm`、`end_mm` 和 `axis_direction`。更新转换器后若要尝试新的恢复能力，使用新的工作目录；完整旧缓存仍按原结果复用。
 - 若脚本在 STEP 导入处停止，从本机桌面打开准备命令输出的 `step` 文件，保存为 `imported.SLDPRT`，以相同参数加 `--imported-part imported.SLDPRT` 重跑。脚本在工作副本上断开 3D Interconnect 链接，并核对导入实体与 STEP 的外包尺寸和体积。不要把另一件形状相近的零件当作基线。
 - 从工作 STEP 测量轮廓并写建模计划。用 `--plan plan.json` 重建，有指定模板时加 `--template part.prtdot`。每次原生尝试有自己的 `native-*` 子目录，包含独立基线、运行日志和验证预览。
 - 如果模型已有经过实测验证的复杂曲面基线，或需要旋转、放样、钣金、多实体等超出这条脚本路线的特征，直接使用本技能的 SolidWorks 辅助脚本或原生 CAD 操作。保持源网格、曲面基线和交付零件之间可核验的几何对应。
@@ -59,3 +60,5 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 2026-12-05 在 SolidWorks 2025 SP5.0（33.5.0）上以 30×20×6 mm 偏置通孔板完成实机回归。孔中心从 X=10 mm 改至 9.5 mm 时总体积保持不变，双向实体差约 23.93735 mm³，修复后可通过驱动验收。恢复后尺寸回读正确、双向实体差为 0；孔径修改、无变化拒绝、保存重开及 RebuildValidate 流程通过。NaN 和异常恢复分支另有 API 替身回归，其他版本和零件仍按任务验证。
 
 2026-12-06 使用同一合成通孔板的独立副本，在 SolidWorks 2025 SP5.0 上以 `de-DE` 数字格式直接运行 `Validate`，省略 `-EditDimension`。默认尺寸试改、读回及几何恢复检查通过；边界、体积和圆柱参数日志仍使用小数点，可由 Python 导入检查读取。NaN 拒绝和其他入口参数分支继续由回归测试覆盖。
+
+同日新增的方向无关孔恢复通过 OCP 实际 STEP 写入/回读测试，覆盖 X/Y/Z、斜轴、反向轴、多个孔和厘米单位。SolidWorks 2025 的 STEP API 导入对照中，旧版 Y 轴与新版 X/斜轴样本均出现 `LoadFile4 error=1`、`OpenDoc7 error=1024`；本轮未完成这些新 STEP 的 SolidWorks 原生导入验收，继续使用上文的桌面导入回退。该限制不等同于 OCP 回读失败，也不能据此宣称斜轴原生特征已验证。
