@@ -51,3 +51,7 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 ## 原生验收回归测试
 
 运行 "python -m unittest discover -s tests -p test_native_validation.py -v"。测试在 Windows .NET Framework 编译器下抽取并执行实际 C# 验收方法，使用 API 替身；它不验证 SolidWorks COM 绑定、完整互操作编译或真实几何内核，仍需本机 SolidWorks 实测。
+
+## SolidWorks 2025 SP5 实机回归
+
+2026-12-05 在 SolidWorks 2025 SP5.0（33.5.0）上以 30×20×6 mm 偏置通孔板完成实机回归。孔中心从 X=10 mm 改至 9.5 mm 时总体积保持不变，双向实体差约 23.93735 mm³，修复后可通过驱动验收。恢复后尺寸回读正确、双向实体差为 0；孔径修改、无变化拒绝、保存重开及 RebuildValidate 流程通过。NaN 和异常恢复分支另有 API 替身回归，其他版本和零件仍按任务验证。
