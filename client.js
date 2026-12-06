@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
       runtimeTitle: '运行环境',
       runtimeBody: 'Windows x64 · SolidWorks · Python 3.12 x64 · NumPy · OCP',
       scopeTitle: '适用范围',
-      scopeBody: '适合单个闭合、定向流形网格。自动孔恢复限沿输入 Y 轴、两端可匹配的直通孔；复杂曲面、盲孔和圆角可能需要补充实测尺寸后重建。',
+      scopeBody: '适合单个闭合、定向流形网格。工作 STEP 可恢复两张平行开口面之间、同组轴向的直通孔，包括斜轴；斜向原生特征、复杂曲面、盲孔和圆角需要实测后选择对应建模路线。',
       manualHint: '也可以在对话中输入 /stl-to-editable-part 手动调用。',
       promptTemplate: `/stl-to-editable-part 请把下面的 STL 网格转换为可编辑的 SolidWorks 原生零件。
 
@@ -106,7 +106,7 @@ window.__ModuleLoader__.load({
       runtimeTitle: 'Runtime',
       runtimeBody: 'Windows x64 · SolidWorks · Python 3.12 x64 · NumPy · OCP',
       scopeTitle: 'Scope',
-      scopeBody: 'Built for a single closed, oriented manifold mesh. Automatic hole recovery covers through-holes along the input Y axis with matchable ends. Complex surfaces, blind holes, and fillets may need measured dimensions first.',
+      scopeBody: 'Built for a single closed, oriented manifold mesh. Working STEP recovery supports matched straight holes between parallel caps with one shared axis direction, including oblique axes. Oblique native features, complex surfaces, blind holes, and fillets need a measured modeling route.',
       manualHint: 'You can also invoke /stl-to-editable-part directly in a conversation.',
       promptTemplate: `/stl-to-editable-part Convert the STL mesh below into an editable native SolidWorks part.
 

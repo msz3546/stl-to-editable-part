@@ -31,7 +31,7 @@ dsh plugin --profile desktop add 'file:C:/Downloads/dsh-stl-to-editable-part-0.3
 
 依赖检查与安装见 [`skills/stl-to-editable-part/references/deepseek-harness.md`](skills/stl-to-editable-part/references/deepseek-harness.md)。安装插件本身不需要启动 CAD。
 
-STL 没有单位。按毫米推定时，应在交付说明中写明。自动管线适合单个闭合、定向流形网格；自动孔恢复覆盖沿输入 Y 轴、两端可匹配的直通孔。复杂曲面、盲孔和圆角可能需要实测后重建。
+STL 没有单位。按毫米推定时，应在交付说明中写明。自动管线适合单个闭合、定向流形网格；工作 STEP 的孔恢复支持两张平行开口面之间、单组轴向的直通孔，包括 X/Y/Z 和斜轴。原生拉伸计划仍限 X/Y/Z 基准面，其他特征按实测路线建模。复杂曲面、盲孔和圆角可能需要实测后重建。圆柱定位支持 `probe_rounds.py --cache-dir <任务缓存目录>`，源文件、参数或算法变化时自动重算。
 
 ## 包结构
 
@@ -48,4 +48,4 @@ STL 没有单位。按毫米推定时，应在交付说明中写明。自动管�
 
 `dsh-stl-to-editable-part` adds a cube entry to the left sidebar and a conversion workbench. Enter an STL path and units, then open a new session with the conversion prompt drafted. The plugin also registers the `/stl-to-editable-part` skill.
 
-Conversion runs locally on Windows x64 and requires SolidWorks, Python 3.12 x64, NumPy, and the Open CASCADE binding listed in the setup instructions. The mesh pipeline targets one closed, oriented manifold; automatic hole recovery covers through-holes along the input Y axis with matchable ends.
+Conversion runs locally on Windows x64 and requires SolidWorks, Python 3.12 x64, NumPy, and the Open CASCADE binding listed in the setup instructions. The mesh pipeline targets one closed, oriented manifold. Working STEP recovery supports matched straight holes between parallel caps with one shared axis direction, including oblique axes. Native extrusion plans still use X/Y/Z base planes. Repeated cylinder probes can use a task-local cache keyed by source contents, parameters and implementation.
