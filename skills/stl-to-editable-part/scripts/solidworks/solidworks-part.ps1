@@ -11,7 +11,7 @@ param(
     [string]$Template,
     [ValidateRange(0.0,1000000.0)][double]$VolumeToleranceMm3 = 0.01,
     [ValidateRange(0.0,1000.0)][double]$BoundsToleranceMm = 0.001,
-    [string]$EditDimension,
+    [string]$EditDimension = '__auto__',
     [ValidateRange(0.5,1.5)][double]$EditFactor = 0.95,
     [string]$Preview
 )

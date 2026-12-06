@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using SolidWorks.Interop.sldworks;
@@ -22,6 +23,7 @@ public static class SolidWorksPart {
     }
 
     static void Log(string s) { Console.WriteLine(s); Console.Out.Flush(); }
+    static string Number(double value) { return value.ToString("R", CultureInfo.InvariantCulture); }
     static void CloseTaskDocument(ISldWorks app, IModelDoc2 document) {
         string title=String.Empty;
         try {
@@ -88,16 +90,16 @@ public static class SolidWorksPart {
                 if (!body.GetExtremePoint(axis[0],axis[1],axis[2],out x,out y,out z)) throw new Exception("Cannot read exact bounds");
                 extrema[i] = new double[]{x,y,z}[i%3]*1000;
             }
-            Log("bounds_mm=" + String.Join(",",extrema));
+            Log("bounds_mm=" + String.Join(",",extrema.Select(Number)));
             foreach (IFace2 face in ArrayOf(body.GetFaces())) {
                 var surface = (ISurface)face.GetSurface();
                 if (!surface.IsCylinder()) continue;
                 var p = (double[])surface.CylinderParams;
-                Log("cylinder_axis_point_mm=" + (1000*p[0]) + "," + (1000*p[1]) + "," + (1000*p[2])
-                    + " direction=" + p[3] + "," + p[4] + "," + p[5] + " diameter_mm=" + (2000*p[6]));
+                Log("cylinder_axis_point_mm=" + String.Join(",",p.Take(3).Select(v=>Number(1000*v)))
+                    + " direction=" + String.Join(",",p.Skip(3).Take(3).Select(Number)) + " diameter_mm=" + Number(2000*p[6]));
             }
         }
-        if (bodies.Length > 0) Log("volume_mm3=" + (model.Extension.CreateMassProperty().Volume * 1e9));
+        if (bodies.Length > 0) Log("volume_mm3=" + Number(model.Extension.CreateMassProperty().Volume * 1e9));
     }
     static void DefineSketches(IModelDoc2 model) {
         var names = Tree(model).Where(f => f.GetTypeName2() == "ProfileFeature").Select(f => f.Name).Distinct().ToArray();
@@ -540,7 +542,7 @@ public static class SolidWorksPart {
                     try { CompareBodies(model,reference,volumeTolerance,boundsTolerance); }
                     finally { CloseTaskDocument(app,reference); }
                     Activate(app,model);
-                    if(!String.IsNullOrWhiteSpace(editDimension)) TestDimension(model,editDimension,editFactor,volumeTolerance);
+                    TestDimension(model,String.IsNullOrWhiteSpace(editDimension) ? "__auto__" : editDimension,editFactor,volumeTolerance);
                     if(!String.IsNullOrWhiteSpace(preview)) Preview(app,model,preview);
                     Audit(model);
                     break;
