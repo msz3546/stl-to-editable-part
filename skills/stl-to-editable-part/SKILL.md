@@ -19,6 +19,6 @@ description: Convert STL meshes to editable native SolidWorks SLDPRT parts with 
 3. 在 Windows 上从技能加载结果获取入口绝对路径。按方案建模时，脚本在同一 SolidWorks 连接里重建和验收。仅在环境尚未确认或依赖报错时用 `-Check`，见 [依赖配置](references/deepseek-harness.md)。失败后按阶段日志从已有几何基线继续。缺少可辨识的圆角边时，先根据端点、曲线类型和邻面定位，再提交选边。
 4. 新建的候选保存后重开并强制重建。检查实体、轮廓、关键孔位与圆角、草图完全定义、驱动尺寸及下游特征。试改代表性尺寸，确认形体变化后恢复。脚本已有验收日志时，直接引用结果。多版候选先核对有变化的区域，对最终候选执行完整几何比对。已有通过结果且候选和基线哈希相同，可以沿用。交付核验后的 `.SLDPRT` 并说明尺寸假设和任何未恢复的几何。
 
-脚本适用于 Windows 上的本机 SolidWorks。普通网格管线支持二进制或 ASCII 的单个闭合定向流形。自动圆柱恢复覆盖两张平行面之间沿输入 Y 轴、两端可匹配的直通孔。拉伸重建脚本可按实测计划创建单实体平面凸台与切除。其他形体需要另行测量并创建相应的原生特征。
+脚本适用于 Windows 上的本机 SolidWorks。普通网格管线支持二进制或 ASCII 的单个闭合定向流形。工作 STEP 的自动圆柱恢复覆盖两张平行面之间、同一组轴向且两端可匹配的直通孔，支持 X/Y/Z 和斜轴。探测圆角时可按 [快速定位](references/smooth-surfaces.md#快速定位) 复用带源文件、参数及算法指纹的缓存。原生拉伸计划仍使用 X/Y/Z 基准面；斜向原生特征、盲孔、不同轴孔组和复杂曲面需要另行测量并建立相应特征。
 
 在 DeepSeek Harness 中使用本机工作区。把中间文件和输出放在会话允许写入的目录。若 shell 权限阻止启动 CAD 或读取文件，遵循 Harness 的授权流程。Python 与 OCP 的检查方法见 [DeepSeek Harness 运行方式](references/deepseek-harness.md)。
