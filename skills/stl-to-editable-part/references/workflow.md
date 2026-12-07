@@ -6,6 +6,8 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ## 续接任务
 
+原生控制采用 [隔离 Python 与桌面会话](python-com-control.md) 的已验证路线。模块可导入、COM 可连接、建模可用和几何验收是不同检查；连接成功后仍按下文完成模型验证。遇到沙箱附着失败，先按宿主授权流程核对正常 Windows 会话，避免把会话隔离误判为 STEP 损坏。
+
 `--prepare-only` 在 `--work-dir/mesh-stage/` 生成供测量的 `geometry.step`、`geometry.json` 和记录源 STL 哈希、单位及孔处理选项的 `mesh-request.json`。三个文件在临时目录完整生成后一起提交；准备失败或进程中断后可以直接重试。以命令输出中的 `step` 和 `geometry_report` 路径为准。旧版本工作目录中的完整缓存仍可原地复用；已有不完整的旧缓存不会被自动删除，请换新工作目录。准备过程可独立运行。实测后用相同源与选项加 `--plan`，重用中间 STEP。变更单位、孔径或输入后使用新的工作目录。
 
 - `--holes auto` 尝试恢复脚本支持的圆孔。 `--holes require` 适合明确必须恢复的可识别直通孔。 `--hole-diameter-mm` 只在原孔实测与指定直径吻合时采用。 `--holes keep` 保留源孔分面作为工作几何。若用户明确要求平滑孔或圆角，检查 `geometry.json` 与实际 B-Rep，继续重建仍有分面的指定位置。
@@ -62,3 +64,5 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 2026-12-06 使用同一合成通孔板的独立副本，在 SolidWorks 2025 SP5.0 上以 `de-DE` 数字格式直接运行 `Validate`，省略 `-EditDimension`。默认尺寸试改、读回及几何恢复检查通过；边界、体积和圆柱参数日志仍使用小数点，可由 Python 导入检查读取。NaN 拒绝和其他入口参数分支继续由回归测试覆盖。
 
 同日新增的方向无关孔恢复通过 OCP 实际 STEP 写入/回读测试，覆盖 X/Y/Z、斜轴、反向轴、多个孔和厘米单位。SolidWorks 2025 的 STEP API 导入对照中，旧版 Y 轴与新版 X/斜轴样本均出现 `LoadFile4 error=1`、`OpenDoc7 error=1024`；本轮未完成这些新 STEP 的 SolidWorks 原生导入验收，继续使用上文的桌面导入回退。该限制不等同于 OCP 回读失败，也不能据此宣称斜轴原生特征已验证。
+
+2026-12-07 增加隔离 Python 的原生建模实测：Python 3.12.16（64 位）、pywin32 312、comtypes 1.5.0 在正常 Windows 会话连接同一 SolidWorks 2025 SP5 实例，创建 30×20×6 mm、Ø6 mm 通孔板。保存重开、两张完全定义草图、3 个驱动尺寸及无 Fix 检查通过。原生验收试改孔尺寸，双向实体差约 16.540485 mm³，恢复后为 0。该结果验证 Python 控制路线，未重新验收前述斜轴 STEP 导入样本。
