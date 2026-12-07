@@ -15,8 +15,8 @@ spec.loader.exec_module(probe)
 
 
 class ProbeValidationTests(unittest.TestCase):
-    def test_dense_cylinders_are_detected_in_both_stl_formats(self):
-        for count in (256, 512, 1024):
+    def test_coarse_and_dense_cylinders_are_detected_in_both_stl_formats(self):
+        for count in (12, 16, 64, 256, 512, 1024):
             rings = [[(3 * math.cos(2 * math.pi * i/count), y,
                        3 * math.sin(2 * math.pi * i/count)) for i in range(count)]
                      for y in (0, 2)]
@@ -47,6 +47,20 @@ class ProbeValidationTests(unittest.TestCase):
                      for tri in ((a, b, c), (a, c, d))]
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'box.stl'
+            source.write_bytes(binary_stl(triangles))
+            self.assertEqual(probe.probe(source, 1.0, 3e-5)['candidate_cylinders'], [])
+
+    def test_hexagonal_prism_has_no_cylinder_candidate(self):
+        count = 6
+        rings = [[(3*math.cos(2*math.pi*i/count), y, 3*math.sin(2*math.pi*i/count))
+                  for i in range(count)] for y in (0, 2)]
+        triangles = []
+        for i in range(count):
+            j = (i+1) % count
+            a, b, c, d = rings[0][i], rings[1][i], rings[1][j], rings[0][j]
+            triangles.extend(((a, b, c), (a, c, d), ((0, 0, 0), a, d), ((0, 2, 0), c, b)))
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)/'hex.stl'
             source.write_bytes(binary_stl(triangles))
             self.assertEqual(probe.probe(source, 1.0, 3e-5)['candidate_cylinders'], [])
 
