@@ -7,6 +7,8 @@ description: Convert STL meshes to editable native SolidWorks SLDPRT parts with 
 
 从 STL 交付独立的 `.SLDPRT`。大平面应能整面选取，能可靠恢复的孔和圆角应使用解析几何。以原生拉伸、切除、孔等特征驱动形体，并以可修改的尺寸和几何关系完全定义建模草图。
 
+SolidWorks 原生控制优先复用已验证的 64 位隔离 Python 环境及 `pywin32` / `comtypes`，在能访问实际 CAD 实例的 Windows 交互会话运行。先按 [Python COM 控制](references/python-com-control.md) 检查环境和连接，再执行建模；现有计划可继续用本技能的 PowerShell/C# 重建与验收。网格阶段的 NumPy/OCP 依赖单独核对。
+
 1. 确认输入、单位、左右件和交付位置。按毫米推定时，在交付中说明。每件使用单独的工作目录，续接同一任务时复用它。
 2. 重出同一份已验收零件时，用 `-ReuseVerified` 传入原任务的 `verified-result.json`，见 [复用已验收结果](references/workflow.md#复用已验收结果)。已有实测方案时直接传入 `-Plan`。新件从 `-PrepareOnly` 开始，按 [原生特征计划](references/workflow.md#原生特征计划) 和 [光滑曲面验证](references/smooth-surfaces.md) 测量几何，再创建 SolidWorks 原生特征。含复杂曲面的零件使用相应原生特征和适用的几何基线。
 
