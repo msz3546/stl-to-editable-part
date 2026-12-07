@@ -149,7 +149,9 @@ def probe(path, scale, tolerance):
             # Fine cylindrical facets can have a dot product arbitrarily close
             # to one. Exclude coplanar pairs by numerical parallelism instead
             # of imposing a minimum tessellation angle.
-            if (normals[left] @ normals[right] <= 0.9
+            # Include 30-degree facets (a 12-sided circle), consistent with
+            # the minimum rim sampling accepted by analytic hole recovery.
+            if (normals[left] @ normals[right] < math.cos(math.pi/6)-1e-6
                     or np.linalg.norm(np.cross(normals[left], normals[right])) <= 1e-8):
                 continue
             points = section_points(plane[triangles[[left, right]].ravel()], tolerance)

@@ -5,15 +5,52 @@ import argparse
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
-import shutil
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from faceted_step import convert as write_facets
 
 
 UNIT_IN_MM = {'mm': 1.0, 'cm': 10.0, 'm': 1000.0, 'in': 25.4, 'ft': 304.8}
+
+
+def publish(staged, destination, report_path, report, source):
+    """Publish complete files without overwriting a concurrent writer's output.
+
+    Each hard link is atomic and requires its staged file on the same volume.
+    Ordinary failures roll back links created here; multi-file crash atomicity
+    is provided only by the enclosing mesh-stage directory transaction.
+    """
+    payload = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8')
+    staged_report = None
+    published = []
+    try:
+        if report_path:
+            with NamedTemporaryFile(prefix='.step-report-', suffix='.tmp', dir=report_path.parent, delete=False) as stream:
+                staged_report = Path(stream.name)
+                stream.write(payload)
+        if hashlib.sha256(source.read_bytes()).hexdigest() != report['mesh']['source_sha256']:
+            raise ValueError('Source STL changed during conversion; no output was published')
+        outputs = [(staged, destination)]
+        if report_path:
+            outputs.append((staged_report, report_path))
+        for private, output in outputs:
+            # Unlike POSIX rename, link never overwrites an existing target.
+            os.link(private, output)
+            published.append((private, output))
+    except BaseException:
+        for private, output in reversed(published):
+            try:
+                if output.samefile(private):
+                    output.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+    finally:
+        if staged_report:
+            staged_report.unlink(missing_ok=True)
 
 
 def convert(args):
@@ -93,20 +130,15 @@ def convert(args):
             check_measurements(final_metrics, expected)
             if final_metrics['faces'] != merged_metrics['faces']:
                 raise ValueError('Merged face count changed during STEP round trip')
-        with destination.open('xb') as output, staged.open('rb') as validated:
-            shutil.copyfileobj(validated, output)
-
-    report = {
-        'input': str(source), 'output': str(destination),
-        'input_units': args.units, 'output_units': 'mm', 'step_schema': 'AP214',
-        'mesh': expected, 'faceted_solid': original, 'merged_solid': merged_metrics,
-        'round_trip': final_metrics, 'hole_status': hole_status,
-        'holes': [{key: value for key, value in hole.items() if key != 'original_rim_vertices'} for hole in holes],
-        'step_sha256': hashlib.sha256(destination.read_bytes()).hexdigest(),
-    }
-    if report_path:
-        with report_path.open('x', encoding='utf-8') as stream:
-            json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        report = {
+            'input': str(source), 'output': str(destination),
+            'input_units': args.units, 'output_units': 'mm', 'step_schema': 'AP214',
+            'mesh': expected, 'faceted_solid': original, 'merged_solid': merged_metrics,
+            'round_trip': final_metrics, 'hole_status': hole_status,
+            'holes': [{key: value for key, value in hole.items() if key != 'original_rim_vertices'} for hole in holes],
+            'step_sha256': hashlib.sha256(staged.read_bytes()).hexdigest(),
+        }
+        publish(staged, destination, report_path, report, source)
     return report
 
 
