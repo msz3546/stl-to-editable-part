@@ -50,7 +50,8 @@ class StepPublicationTests(unittest.TestCase):
     def test_report_link_failure_rolls_back_step_and_can_retry(self):
         original_link = conversion.os.link
         def fail_report(source, destination):
-            if destination == self.report:
+            # convert() normalizes paths; TEMP may contain an 8.3 alias.
+            if destination == self.report.resolve():
                 raise PermissionError('simulated report publication failure')
             return original_link(source, destination)
         with patch.object(conversion.os, 'link', side_effect=fail_report):
@@ -61,7 +62,7 @@ class StepPublicationTests(unittest.TestCase):
     def test_rollback_preserves_step_replaced_by_another_writer(self):
         original_link = conversion.os.link
         def replace_step(source, destination):
-            if destination == self.report:
+            if destination == self.report.resolve():
                 self.output.unlink()
                 self.output.write_bytes(b'other STEP')
                 raise PermissionError('simulated report failure after concurrent replacement')
