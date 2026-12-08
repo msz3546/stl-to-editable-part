@@ -54,6 +54,14 @@ class NativeEntrypointTests(unittest.TestCase):
                 workflow.verify_import(log, expected, 0.001, 0.01)
                 self.assertEqual(log, baseline)
 
+    def test_summary_avoids_dimension_labels_and_surface_enumeration(self):
+        log=self.output(self.audit,'en-US','summary')
+        self.assertIn('name_reads=0;face_reads=0;sketch_reads=0',log)
+
+    def test_explicit_detailed_audit_visits_a_duplicate_sketch_once(self):
+        log=self.output(self.audit,'en-US','detailed')
+        self.assertIn('name_reads=1;face_reads=1;sketch_reads=1',log)
+
     def test_default_validation_always_tests_an_automatic_driver(self):
         for mode in ('Validate', 'RebuildValidate'):
             for option in ('default', '', '   '):
@@ -94,12 +102,12 @@ public class ISketchRelation { public int GetRelationType() { return 0; } }
 public class Relations { public object GetRelations(int kind) { return new object[0]; } }
 public class ISketch { public Relations RelationManager = new Relations(); public int GetConstrainedStatus() { return 3; } }
 public class Dimension { public int DrivenState = 0; }
-public class IDisplayDimension { public Dimension GetDimension2(int x) { return new Dimension(); } public string GetNameForSelection() { return "D1"; } }
+public class IDisplayDimension { public Dimension GetDimension2(int x) { return new Dimension(); } public string GetNameForSelection() { Runner.NameReads++;return "D1"; } }
 public class IFeature {
  public string Name = "empty";
- public string GetTypeName2() { return "empty"; }
- public object GetSpecificFeature2() { return new ISketch(); }
- public object GetFirstDisplayDimension() { return null; }
+ public string GetTypeName2() { return Runner.Performance ? "ProfileFeature" : "empty"; }
+ public object GetSpecificFeature2() { Runner.SketchReads++;return new ISketch(); }
+ public object GetFirstDisplayDimension() { return Runner.Performance ? new IDisplayDimension() : null; }
  public object GetNextDisplayDimension(IDisplayDimension d) { return null; }
  public object GetOwnerFeature() { return null; }
 }
@@ -108,7 +116,7 @@ public class IFace2 { public object GetSurface() { return new ISurface(); } }
 public class IBody2 {
  public int Check2() { return 0; }
  public int GetFaceCount() { return 6; }
- public object GetFaces() { return new object[0]; }
+ public object GetFaces() { Runner.FaceReads++;return new object[0]; }
  public bool GetExtremePoint(double dx,double dy,double dz,out double x,out double y,out double z) {
   x=dx>0 ? 0.0015 : 0; y=dy>0 ? 0.0025 : 0; z=dz>0 ? 0.0035 : 0; return true;
  }
@@ -121,10 +129,11 @@ public class IModelDoc2 : IPartDoc {
  public object GetBodies2(int type,bool visible) { return new object[]{new IBody2()}; }
 }
 public static class Runner {
- static IEnumerable<IFeature> Tree(IModelDoc2 model) { return new IFeature[0]; }
+ public static bool Performance;public static int NameReads,FaceReads,SketchReads;
+ static IEnumerable<IFeature> Tree(IModelDoc2 model) { var f=new IFeature();return Performance ? new[]{f,f} : new IFeature[0]; }
  static void Log(string text) { Console.WriteLine(text); }
  // METHODS
- public static void Main(string[] args) { System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo(args[0]); Audit(new IModelDoc2()); }
+ public static void Main(string[] args) { System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo(args[0]);Performance=args.Length>1;Audit(new IModelDoc2(),args.Length>1 && args[1]=="detailed");if(Performance)Console.WriteLine("name_reads="+NameReads+";face_reads="+FaceReads+";sketch_reads="+SketchReads); }
 }
 """
 
@@ -150,7 +159,7 @@ public static class Runner {
  static void DefineSketches(IModelDoc2 model) {}
  static void SavePart(IModelDoc2 model,string path) {}
  static void Preview(ISldWorks app,IModelDoc2 model,string path) {}
- static void Audit(IModelDoc2 model) {}
+ static void Audit(IModelDoc2 model,bool detailed=false) {}
  static IEnumerable<IFeature> Tree(IModelDoc2 model) { return new IFeature[0]; }
  static bool IsImported(IFeature f) { return false; }
  static void Log(string text) {}
