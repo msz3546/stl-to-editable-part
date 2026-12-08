@@ -57,8 +57,15 @@ public static class SolidWorksPart {
             foreach (var sub in Children(f)) yield return sub;
         }
     }
-    static void Audit(IModelDoc2 model) {
-        foreach (var f in Tree(model)) {
+    static void Audit(IModelDoc2 model, bool detailed=false) {
+        // A consumed sketch can occur both at top level and below its feature.
+        var features=Tree(model).GroupBy(f=>f.GetTypeName2()+"\0"+f.Name,StringComparer.OrdinalIgnoreCase)
+            .Select(group=>group.First()).ToArray();
+        if(!detailed) {
+            Log("feature_count="+features.Length);
+            Log("sketch_count="+features.Count(f=>f.GetTypeName2()=="ProfileFeature" || f.GetTypeName2()=="3DProfileFeature"));
+        }
+        if(detailed) foreach (var f in features) {
             string type = f.GetTypeName2();
             string line = f.Name + " [" + type + "]";
             if (type == "ProfileFeature" || type == "3DProfileFeature") {
@@ -91,7 +98,7 @@ public static class SolidWorksPart {
                 extrema[i] = new double[]{x,y,z}[i%3]*1000;
             }
             Log("bounds_mm=" + String.Join(",",extrema.Select(Number)));
-            foreach (IFace2 face in ArrayOf(body.GetFaces())) {
+            if(detailed) foreach (IFace2 face in ArrayOf(body.GetFaces())) {
                 var surface = (ISurface)face.GetSurface();
                 if (!surface.IsCylinder()) continue;
                 var p = (double[])surface.CylinderParams;
@@ -429,15 +436,24 @@ public static class SolidWorksPart {
     }
 
     static void TestDimension(IModelDoc2 model, string name, double factor, double volumeTolerance) {
-        var names=Sketches(model).Reverse().SelectMany(Dimensions).Where(IsDriving)
-            .Select(d=>d.GetNameForSelection()).Distinct().ToArray();
-        if(name!="__auto__") {
-            names=names.Where(n=>String.Equals(n,name,StringComparison.OrdinalIgnoreCase)).ToArray();
+        bool automatic=name=="__auto__";
+        string owner=!automatic && name.Contains("@") ? name.Substring(name.IndexOf('@')+1) : null;
+        var names=Sketches(model).Reverse()
+            .Where(f=>owner==null || String.Equals(f.Name,owner,StringComparison.OrdinalIgnoreCase))
+            .SelectMany(Dimensions).Where(IsDriving).Select(d=>d.GetNameForSelection())
+            .Where(n=>automatic || String.Equals(n,name,StringComparison.OrdinalIgnoreCase))
+            .Distinct().Take(automatic ? 8 : 1).ToArray();
+        if(!automatic) {
             if(names.Length==0)
                 throw new InvalidOperationException("Driving dimension not found: " + name + ". Use Audit to list dimension names.");
         }
-        foreach(string candidate in names.Take(8)) {
-            var display=Sketches(model).SelectMany(Dimensions)
+        foreach(string candidate in names) {
+            string candidateOwner=candidate.Contains("@") ? candidate.Substring(candidate.IndexOf('@')+1) : null;
+            // Resolve again after a previous edit/rebuild; do not reuse a stale
+            // display-dimension proxy or enumerate unrelated engraving sketches.
+            var display=Sketches(model)
+                .Where(f=>candidateOwner==null || String.Equals(f.Name,candidateOwner,StringComparison.OrdinalIgnoreCase))
+                .SelectMany(Dimensions)
                 .First(d=>String.Equals(d.GetNameForSelection(),candidate,StringComparison.OrdinalIgnoreCase));
             if(TryDimension(model,display,factor,volumeTolerance)) {
                 CheckEditable(model);
@@ -534,7 +550,7 @@ public static class SolidWorksPart {
                     SavePart(model,destination);
                     break;
                 case "Audit":
-                    Audit(model);
+                    Audit(model,true);
                     break;
                 case "Validate":
                     CheckEditable(model);
