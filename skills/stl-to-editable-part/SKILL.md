@@ -1,11 +1,13 @@
 ---
 name: stl-to-editable-part
-description: Convert STL meshes to editable native SolidWorks SLDPRT parts with fully defined sketches and driving dimensions. Use for STL 转可编辑 SolidWorks、STL 转 SLDPRT、STL 转 SW 原生零件 or parameterizing a supplied STL. For STL to STEP alone or STEP-only input use the corresponding separate skill.
+description: Rebuild STL or 3MF meshes as editable native SolidWorks SLDPRT parts with fully defined sketches and driving dimensions. Use for STL/3MF 转可编辑零件、网格转 SLDPRT or parameterizing a supplied mesh. For STL to STEP alone or STEP-only input use the corresponding separate skill.
 ---
 
 # STL 转可编辑 SolidWorks 零件
 
 从 STL 交付独立的 `.SLDPRT`。大平面应能整面选取，能可靠恢复的孔和圆角应使用解析几何。以原生拉伸、切除、孔等特征驱动形体，并以可修改的尺寸和几何关系完全定义建模草图。
+
+3MF 输入先解析单位、组件引用与实例变换，分清打印摆放和装配位置，记录目标坐标与变换；现有转换入口接收提取后的单件 STL，不直接把 3MF 当 STL 传入。数字、刻字和大批轮廓先按 [文字与批量重建](references/native-reconstruction-performance.md) 选择文字或连续曲线，避免把网格碎线全部变成独立尺寸。
 
 SolidWorks 原生控制优先复用已验证的 64 位隔离 Python 环境及 `pywin32` / `comtypes`，在能访问实际 CAD 实例的 Windows 交互会话运行。先按 [Python COM 控制](references/python-com-control.md) 检查环境和连接，再执行建模；现有计划可继续用本技能的 PowerShell/C# 重建与验收。网格阶段的 NumPy/OCP 依赖单独核对。
 
