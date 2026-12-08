@@ -30,6 +30,8 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ## 原生特征计划
 
+含数字、刻字或密集轮廓时，先按 [文字与批量重建](native-reconstruction-performance.md) 选择原生文字、连续曲线和合适批次；当前 JSON 拉伸计划只支持折线与圆，不能把它当作连续字形曲线重建器。需要样条、椭圆或草图文字时使用经实测的原生 API 路线。
+
 用 Open CASCADE 等几何内核读取工作 STEP 的 B-Rep，截取主轮廓、提取直线边界、测量孔轴与半径。将可编辑参数落实到原生特征，区分左右镜像几何。试图恢复原设计尺寸时，用来源尺寸或拟合偏差说明依据。
 
 `plan.json` 使用世界坐标，单位 mm。 `axis` 为 0=X、1=Y、2=Z，分别使用右视、上视、前视基准面。所有草图点在相应世界坐标为 0 的基准面上。 `low` 和 `high` 给出特征沿该轴的起止坐标。 `polygons` 由有序轮廓点组成，脚本闭合首尾。 `circles` 中每项为 `[x,y,z,r]`。首个特征为凸台，随后可添加凸台或切除。
@@ -53,6 +55,8 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 直接调用 `solidworks-part.ps1 -Mode Validate` 或 `-Mode RebuildValidate` 时也会默认选择代表性驱动尺寸；省略或传入空的 `-EditDimension` 不会跳过尺寸验收。可显式指定尺寸名。供后续脚本解析的边界、体积及圆柱参数日志始终使用小数点，不受 Windows 区域设置影响。
 
+`Prepare/Validate` 默认输出精简几何摘要；显式 `-Mode Audit` 才枚举尺寸名和圆柱信息。摘要保留实体、体积和边界字段，原有草图、布尔差及尺寸恢复检查仍执行。显式驱动优先定位所属草图，自动驱动最多尝试八个候选。
+
 ## 原生验收回归测试
 
 运行 `python -m unittest discover -s tests -p "test_native*.py" -v`。测试在 Windows .NET Framework 编译器下抽取并执行实际 C# 验收方法和入口，使用 API 替身，并覆盖小数逗号区域设置及默认尺寸验收；它不验证 SolidWorks COM 绑定、完整互操作编译或真实几何内核，仍需本机 SolidWorks 实测。
@@ -66,3 +70,5 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 同日新增的方向无关孔恢复通过 OCP 实际 STEP 写入/回读测试，覆盖 X/Y/Z、斜轴、反向轴、多个孔和厘米单位。SolidWorks 2025 的 STEP API 导入对照中，旧版 Y 轴与新版 X/斜轴样本均出现 `LoadFile4 error=1`、`OpenDoc7 error=1024`；本轮未完成这些新 STEP 的 SolidWorks 原生导入验收，继续使用上文的桌面导入回退。该限制不等同于 OCP 回读失败，也不能据此宣称斜轴原生特征已验证。
 
 2026-12-07 增加隔离 Python 的原生建模实测：Python 3.12.16（64 位）、pywin32 312、comtypes 1.5.0 在正常 Windows 会话连接同一 SolidWorks 2025 SP5 实例，创建 30×20×6 mm、Ø6 mm 通孔板。保存重开、两张完全定义草图、3 个驱动尺寸及无 Fix 检查通过。原生验收试改孔尺寸，双向实体差约 16.540485 mm³，恢复后为 0。该结果验证 Python 控制路线，未重新验收前述斜轴 STEP 导入样本。
+
+补充性能回归使用同版本的独立 20×12×2 mm、Ø2 mm 偏置通孔板：精简 `Prepare/Validate`、显式详细 `Audit`、保存重开、两张完全定义草图、驱动尺寸试改和恢复通过。回归测试另验证摘要不枚举尺寸名或曲面对象、重复草图只审计一次、显式驱动不扫描无关草图，以及自动候选扫描有界。API 替身测试与实机证据分别记录，不把前者当作 CAD 内核验证。
