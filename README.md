@@ -33,6 +33,8 @@ dsh plugin --profile desktop add 'file:C:/Downloads/dsh-stl-to-editable-part-0.3
 
 STL 没有单位。按毫米推定时，应在交付说明中写明。自动管线适合单个闭合、定向流形网格；工作 STEP 的孔恢复支持两张平行开口面之间、单组轴向的直通孔，包括 X/Y/Z 和斜轴。原生拉伸计划仍限 X/Y/Z 基准面，其他特征按实测路线建模。复杂曲面、盲孔和圆角可能需要实测后重建。圆柱定位支持 `probe_rounds.py --cache-dir <任务缓存目录>`，源文件、参数或算法变化时自动重算。
 
+3MF 任务先按技能流程解析单位、组件和实例变换，再提取单件 STL；工作台及现有转换入口仍接收 STL。数字和刻字的平滑侧壁采用原生文字或连续曲线路线，见[文字与批量重建](skills/stl-to-editable-part/references/native-reconstruction-performance.md)及[保留原字形的样条重建](skills/stl-to-editable-part/references/native-smooth-lettering.md)。后者记录 SolidWorks 2025 SP5 的实测方法与适用限制，当前 JSON 拉伸计划尚未实现任意字形的自动样条拟合。
+
 ## 包结构
 
 | 文件 | 作用 |
