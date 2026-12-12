@@ -24,7 +24,7 @@ class StepPublicationTests(unittest.TestCase):
         self.report = self.root / 'reports' / 'result.json'
         self.source.write_bytes(ascii_stl(tetrahedron([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)])))
         self.args = argparse.Namespace(input=self.source, output=self.output, report=self.report,
-            units='mm', holes='keep', hole_diameter_mm=None, ocp_path=None)
+            units='mm', holes='keep', hole_diameter_mm=None, ocp_path=None, delivery='faceted', hole_engine='paired', round_policy='infer', skip_deviation=True)
 
     def assert_retry_succeeds(self):
         self.assertFalse(self.output.exists())

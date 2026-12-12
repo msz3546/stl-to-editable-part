@@ -1,5 +1,9 @@
 # 重建与排查
 
+## 转换脚本
+
+独立网格转换入口已增加 `walls` 孔壁区域引擎、源文件绑定的区域解释、双向采样和默认光滑交付门禁，命令与范围以 [区域识别与交付门禁](region-reconstruction.md) 为准。下面的双孔口配对属于保留的 `paired` 历史路线，不是新引擎的通用前提。原生 `convert_part.py` 的准备阶段继续使用显式分面的历史基线，不把它作为完整光滑交付。
+
 ## 几何路线
 
 - 先识别 STL 编码、面数、坐标范围和单位。焊接浮点重复点后确认每条无向边恰好由两张面共享且方向相反。输入有开边、非流形边、退化三角面或多个独立壳体时，先判断是否为损坏、预期多实体或其他拓扑。避免凭空补面或在容差内吞掉细节。
@@ -18,7 +22,7 @@
 
 | 对照项目与版本 | 参考做法 | 本技能的取舍 |
 | --- | --- | --- |
-| [czuryk/SolidworksMCP](https://github.com/czuryk/SolidworksMCP/tree/875be3d050c4c1c1fc641feaba3ee677d204e16a) | 参考放置、区域和容差参与可比性签名，双向网格距离与局部差异报告 | 保留已有精确实体布尔差；探测缓存补齐源内容和算法指纹。网格采样偏差报告尚未实现 |
+| [czuryk/SolidworksMCP](https://github.com/czuryk/SolidworksMCP/tree/875be3d050c4c1c1fc641feaba3ee677d204e16a) | 参考放置、区域和容差参与可比性签名，双向网格距离与局部差异报告 | 保留已有精确实体布尔差；探测缓存补齐源内容和算法指纹。已增加双向网格/CAD 采样偏差报告；不提供严格全表面误差上界 |
 | [emirmrkaljevic/mesh2cad](https://github.com/emirmrkaljevic/mesh2cad/tree/dc1ede8b8ad3cc7f3f6079b7b55f4005f5f23f94) | 解析几何拟合、参数化脚本、明确拟合失败的分面回退 | 扩大可验证孔轴方向；完整光滑交付仍须逐区核验，保留分面必须明确说明 |
 | [gregfranco/mesh2cad](https://github.com/gregfranco/mesh2cad/tree/3c504680364b7cde38c47695d22db71596660e99) | 按旋转轴映射局部剖面，重建解析曲面 | 采用孔口局部拟合；未将其球面、环面或自由曲面重建能力标为本技能已实现 |
 | [ZiChen-Ni/solidworks-com-automation-skill](https://github.com/ZiChen-Ni/solidworks-com-automation-skill/tree/5bb8df4d688a287a3577fa82cc8d2956abe578ac) | 阶段验证、原始模型保护、明确 COM 失败层次 | 沿用本技能工作副本和阶段日志；不修改本机 COM 缓存或安装其脚本 |

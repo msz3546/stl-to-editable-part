@@ -64,6 +64,22 @@ def convert(args):
 
     from round_holes import recover
     from step_core import check_measurements, measurements, read
+    from mesh_regions import load_mesh, analyze
+    from surface_validation import delivery_gate, deviation, load_review
+    import numpy as np
+
+    delivery = getattr(args, 'delivery', 'smooth')
+    engine = getattr(args, 'hole_engine', 'walls')
+    policy = getattr(args, 'round_policy', 'review')
+    fit_tolerance = getattr(args, 'fit_tolerance_mm', 1e-4)
+    maximum_deviation = getattr(args, 'max_deviation_mm', .05)
+    skip_deviation = getattr(args, 'skip_deviation', False)
+    if delivery not in ('smooth', 'faceted') or engine not in ('walls', 'paired', 'csg') or policy not in ('review', 'infer'):
+        raise ValueError('Invalid delivery, hole engine or circularity policy')
+    if any(not math.isfinite(v) or v <= 0 for v in (fit_tolerance, maximum_deviation)):
+        raise ValueError('Fit and delivery tolerances must be positive and finite')
+    if skip_deviation and delivery != 'faceted':
+        raise ValueError('Smooth delivery requires bidirectional sampled deviation verification')
 
     source = args.input.resolve(strict=True)
     destination = args.output.resolve()
@@ -83,6 +99,11 @@ def convert(args):
         temporary = Path(temporary)
         intermediate = temporary / 'faceted.step'
         expected = write_facets(source, intermediate, UNIT_IN_MM[args.units])
+        if hashlib.sha256(source.read_bytes()).hexdigest() != expected['source_sha256']:
+            raise ValueError('Source STL changed during conversion; no output was published')
+        mesh = load_mesh(source, UNIT_IN_MM[args.units])
+        analysis = analyze(mesh, fit_tolerance)
+        review = load_review(getattr(args, 'surface_review', None), analysis)
         shape = read(intermediate)
         original = measurements(shape)
         check_measurements(original, expected)
@@ -100,9 +121,36 @@ def convert(args):
         holes = []
         recovery = None
         hole_status = 'polygonal geometry retained by request'
+        recovered_triangles = []
         if args.holes != 'keep':
             try:
-                recovery = recover(merged, args.hole_diameter_mm, merged_metrics)
+                if policy != 'infer':
+                    raise ValueError('Circularity needs design review. After review use --round-policy infer '
+                                     'to permit replacing polygonal bands by cylinders')
+                if engine == 'csg':
+                    from csg_holes import recover as recover_csg
+                    recovery = recover_csg(merged, mesh, analysis, review, args.hole_diameter_mm)
+                    recovered_triangles = recovery.recovered_triangles
+                elif engine == 'walls':
+                    from wall_holes import recover as recover_walls
+                    selected_analysis = analysis
+                    if review is not None:
+                        selected_analysis = dict(analysis, candidate_cylinders=[dict(c,
+                            rebuildable=c['rebuildable'] and c['id'] in review['round_candidate_ids'])
+                            for c in analysis['candidate_cylinders']])
+                    recovery = recover_walls(merged, mesh, selected_analysis, args.hole_diameter_mm)
+                    recovered_triangles = recovery.recovered_triangles
+                else:
+                    recovery = recover(merged, args.hole_diameter_mm, merged_metrics)
+                    for candidate in analysis['candidate_cylinders']:
+                        if candidate['side'] == 'internal' and any(
+                            abs(candidate['radius_mm']-h['radius']) < fit_tolerance
+                            and abs(sum(a*b for a, b in zip(candidate['axis_direction'], h['axis_direction']))) > 1-1e-8
+                            and max(candidate['axial_range_mm'])-min(candidate['axial_range_mm']) <= h['depth_mm']+fit_tolerance
+                            and np.linalg.norm(np.cross(
+                                np.asarray(candidate['axis_point_mm'])-h['start_mm'],
+                                h['axis_direction'])) < fit_tolerance for h in recovery.holes):
+                            recovered_triangles.extend(candidate['source_triangle_indices_zero_based'])
             except ValueError as error:
                 if args.holes == 'require' or args.hole_diameter_mm is not None:
                     raise
@@ -110,7 +158,9 @@ def convert(args):
             else:
                 final_shape = recovery.shape
                 holes = recovery.reports()
-                hole_status = 'verified analytic cylinders'
+                hole_status = 'verified analytic round voids' if engine == 'csg' else 'verified analytic cylinders'
+
+        gate = delivery_gate(analysis, recovered_triangles, delivery, review)
 
         staged = temporary / 'verified.step'
         writer = STEPControl_Writer()
@@ -130,11 +180,26 @@ def convert(args):
             check_measurements(final_metrics, expected)
             if final_metrics['faces'] != merged_metrics['faces']:
                 raise ValueError('Merged face count changed during STEP round trip')
+        distances = None
+        if not skip_deviation:
+            spacing = getattr(args, 'sample_spacing_mm', None)
+            if spacing is None:
+                spacing = float(np.linalg.norm(np.ptp(mesh.vertices, axis=0))/12)
+            distances = deviation(mesh, reread, spacing, getattr(args, 'max_samples', 50000),
+                                  min(maximum_deviation/4, spacing/4), maximum_deviation)
+            maximum = max(distances[key]['max_mm'] for key in ('mesh_to_cad', 'cad_to_mesh'))
+            if maximum > maximum_deviation:
+                raise ValueError(f'Sampled surface deviation {maximum:g} mm exceeds {maximum_deviation:g} mm; no output published')
+        gate.update(max_allowed_sampled_deviation_mm=maximum_deviation,
+                    sampled_deviation_verified=distances is not None,
+                    circularity_policy=policy, hole_engine=engine)
         report = {
             'input': str(source), 'output': str(destination),
             'input_units': args.units, 'output_units': 'mm', 'step_schema': 'AP214',
             'mesh': expected, 'faceted_solid': original, 'merged_solid': merged_metrics,
             'round_trip': final_metrics, 'hole_status': hole_status,
+            'surface_analysis': analysis, 'delivery_gate': gate, 'sampled_deviation': distances,
+            'feature_graph': getattr(recovery, 'feature_graph', None),
             'holes': [{key: value for key, value in hole.items() if key != 'original_rim_vertices'} for hole in holes],
             'step_sha256': hashlib.sha256(staged.read_bytes()).hexdigest(),
         }
@@ -148,7 +213,18 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--units', choices=tuple(UNIT_IN_MM), default='mm', help='units of STL coordinates')
     parser.add_argument('--holes', choices=('auto', 'require', 'keep'), default='auto')
-    parser.add_argument('--hole-diameter-mm', type=float, help='use this diameter if it agrees with all fitted hole rims')
+    parser.add_argument('--delivery', choices=('smooth', 'faceted'), default='smooth',
+                        help='smooth blocks unresolved transition hypotheses; faceted is explicit opt-in')
+    parser.add_argument('--hole-engine', choices=('walls', 'paired', 'csg'), default='walls')
+    parser.add_argument('--round-policy', choices=('review', 'infer'), default='review',
+                        help='infer permits the reviewed assumption that polygonal bands represent round surfaces')
+    parser.add_argument('--surface-review', type=Path, help='source-bound region interpretation manifest required for smooth delivery')
+    parser.add_argument('--fit-tolerance-mm', type=float, default=1e-4)
+    parser.add_argument('--max-deviation-mm', type=float, default=.05)
+    parser.add_argument('--sample-spacing-mm', type=float)
+    parser.add_argument('--max-samples', type=int, default=50000)
+    parser.add_argument('--skip-deviation', action='store_true', help='intermediate/explicit faceted geometry only')
+    parser.add_argument('--hole-diameter-mm', type=float, help='uniform cylindrical diameter assertion; omit for conical/stepped scenes')
     parser.add_argument('--ocp-path', type=Path, help='directory containing locally installed OCP dependencies')
     parser.add_argument('--report', type=Path, help='optional geometry verification JSON output')
     args = parser.parse_args()

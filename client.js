@@ -13,18 +13,18 @@ window.__ModuleLoader__.load({
       title: 'STL 转可编辑 SolidWorks 零件',
       subtitle: '把 STL 网格重建为带原生特征、完全定义草图和驱动尺寸的 .SLDPRT。大平面可整面选取，能可靠恢复的孔使用解析几何。',
       badgePlane: '平面整面选取',
-      badgeHole: '直通孔解析恢复',
+      badgeHole: '孔壁区域识别',
       badgeNative: '原生特征树',
       routeTitle: '从网格到原生零件',
       routeHint: '自动路径优先，识别不足时从已验证的几何基线继续。',
       step1Title: '确认输入与比例',
       step1Body: '确认单位、左右件和交付位置。STL 本身不带单位，优先用已知尺寸校准。',
       step2Title: '重建解析几何',
-      step2Body: '验证网格，合并共面三角面，恢复可可靠拟合的平面和直通圆孔。',
+      step2Body: '核对孔壁、开口和孔底。光滑 STEP 需检查区域覆盖和双向采样偏差。',
       step3Title: '生成原生特征',
       step3Body: '按实测方案建立 SolidWorks 原生特征。有验收记录时可快速重出同一零件。',
       step4Title: '校验后交付',
-      step4Body: '保存、重开并强制重建，检查草图约束、驱动尺寸和下游特征。',
+      step4Body: '保存重开并试改、恢复驱动尺寸。单草图或整件超过 100 个尺寸时复核必要性。',
       noteTitle: '工作方式',
       noteBody: '每件使用独立工作目录。尺寸假设、采用的识别或重建路线，以及未恢复的几何都会写入交付说明。',
       launchTitle: '开始转换',
@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
       runtimeTitle: '运行环境',
       runtimeBody: 'Windows x64 · SolidWorks · Python 3.12 x64 · NumPy · OCP',
       scopeTitle: '适用范围',
-      scopeBody: '适合单个闭合、定向流形网格。工作 STEP 可恢复两张平行开口面之间、同组轴向的直通孔，包括斜轴；斜向原生特征、复杂曲面、盲孔和圆角需要实测后选择对应建模路线。',
+      scopeBody: '适合单个闭合网格。可试验性恢复部分盲孔、台阶孔、斜孔和相交孔。自动原生计划限轴对齐盒体和主轴圆柱孔，复杂曲面需单独建模验证。',
       manualHint: '也可以在对话中输入 /stl-to-editable-part 手动调用。',
       promptTemplate: `/stl-to-editable-part 请把下面的 STL 网格转换为可编辑的 SolidWorks 原生零件。
 
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
 - 单位：{unit}
 - 输出文件：{output}
 
-要求：先检查输入和依赖；恢复平面和可可靠拟合的直通圆孔，以拉伸、切除、孔等原生特征重建；完全定义建模草图，保留可修改的驱动尺寸；保存、重开并强制重建后再交付。请说明尺寸假设、采用的识别或重建路线，以及未恢复的几何。`,
+请检查输入和依赖，结合孔壁、孔口和孔底重建原生特征。光滑基线须核对区域覆盖和双向采样偏差。完全定义草图，保留可修改的驱动尺寸。单草图或整件超过 100 个唯一尺寸时复核必要性，记录替代方案和结论。保存、重开、强制重建并试改和恢复尺寸。说明单位、偏差和未恢复的几何。`,
     }
 
     const EN = {
@@ -68,18 +68,18 @@ window.__ModuleLoader__.load({
       title: 'STL to editable SolidWorks part',
       subtitle: 'Rebuild STL meshes as .SLDPRT files with native features, fully defined sketches, and driving dimensions. Keep planar faces selectable as whole faces and recover reliable holes as analytic geometry.',
       badgePlane: 'Whole-face planes',
-      badgeHole: 'Analytic through-holes',
+      badgeHole: 'Hole wall analysis',
       badgeNative: 'Native feature tree',
       routeTitle: 'From mesh to native part',
       routeHint: 'Try automation first, then continue from a verified geometry baseline when recognition falls short.',
       step1Title: 'Confirm input and scale',
       step1Body: 'Confirm units, handedness, and the delivery location. STL carries no units, so calibrate against a known dimension first.',
       step2Title: 'Rebuild analytic geometry',
-      step2Body: 'Validate the mesh, merge coplanar triangles, and recover planes and reliably fitting through-holes.',
+      step2Body: 'Check bore walls, openings and floors. Verify region coverage and two-way deviation for smooth STEP baselines.',
       step3Title: 'Create native features',
       step3Body: 'Build native SolidWorks features from a measured plan. Reuse a verified result for the same STL.',
       step4Title: 'Validate and deliver',
-      step4Body: 'Save, reopen, and force a rebuild. Check sketch constraints, driving dimensions, and downstream features.',
+      step4Body: 'Reopen, edit and restore driving dimensions. Review any sketch or part with more than 100 dimensions.',
       noteTitle: 'How it works',
       noteBody: 'Each part gets its own work directory. Dimensional assumptions, the recognition or reconstruction route, and any unrecovered geometry are recorded in the delivery notes.',
       launchTitle: 'Start a conversion',
@@ -106,7 +106,7 @@ window.__ModuleLoader__.load({
       runtimeTitle: 'Runtime',
       runtimeBody: 'Windows x64 · SolidWorks · Python 3.12 x64 · NumPy · OCP',
       scopeTitle: 'Scope',
-      scopeBody: 'Built for a single closed, oriented manifold mesh. Working STEP recovery supports matched straight holes between parallel caps with one shared axis direction, including oblique axes. Oblique native features, complex surfaces, blind holes, and fillets need a measured modeling route.',
+      scopeBody: 'Use one closed mesh. Pilot STEP recovery covers selected blind, stepped, oblique and intersecting holes. Automatic native plans require an axis-aligned box with principal-axis cylindrical cuts.',
       manualHint: 'You can also invoke /stl-to-editable-part directly in a conversation.',
       promptTemplate: `/stl-to-editable-part Convert the STL mesh below into an editable native SolidWorks part.
 
@@ -114,7 +114,7 @@ window.__ModuleLoader__.load({
 - Units: {unit}
 - Output file: {output}
 
-Requirements: inspect the input and dependencies first; recover planar faces and any reliably fitting through-holes; rebuild with native extrude, cut, and hole features; fully define the modeling sketches and keep driving dimensions editable; save, reopen, and force a rebuild before delivery. Explain dimensional assumptions, the recognition or reconstruction route used, and any geometry not recovered.`,
+Check the input and dependencies. Use hole walls, openings and floors to plan native features. Verify region coverage and two-way deviation for smooth baselines. Fully define sketches with editable driving dimensions. Review any sketch or part with more than 100 unique dimensions and document alternatives. Save, reopen, rebuild, edit and restore a driving dimension. Report units, deviations and unrecovered geometry.`,
     }
 
     const CSS = `

@@ -20,6 +20,9 @@ public static class SolidWorksPart {
         public bool cut { get; set; }
         public double[][][] polygons { get; set; }
         public double[][] circles { get; set; }
+        public string from_face { get; set; }
+        public int direction { get; set; }
+        public string end_condition { get; set; }
     }
 
     static void Log(string s) { Console.WriteLine(s); Console.Out.Flush(); }
@@ -57,34 +60,53 @@ public static class SolidWorksPart {
             foreach (var sub in Children(f)) yield return sub;
         }
     }
-    static void Audit(IModelDoc2 model, bool detailed=false) {
-        // A consumed sketch can occur both at top level and below its feature.
+    // Summary calls during construction avoid dimension-name and face enumeration.
+    // Inventory unique dimensions after reopening and restoring the edited candidate.
+    static void Audit(IModelDoc2 model, bool detailed=false, bool finalReview=false) {
+        const int threshold = 100;
         var features=Tree(model).GroupBy(f=>f.GetTypeName2()+"\0"+f.Name,StringComparer.OrdinalIgnoreCase)
             .Select(group=>group.First()).ToArray();
+        int sketchCount = features.Count(f=>f.GetTypeName2()=="ProfileFeature" || f.GetTypeName2()=="3DProfileFeature");
         if(!detailed) {
             Log("feature_count="+features.Length);
-            Log("sketch_count="+features.Count(f=>f.GetTypeName2()=="ProfileFeature" || f.GetTypeName2()=="3DProfileFeature"));
+            Log("sketch_count="+sketchCount);
         }
-        if(detailed) foreach (var f in features) {
-            string type = f.GetTypeName2();
-            string line = f.Name + " [" + type + "]";
-            if (type == "ProfileFeature" || type == "3DProfileFeature") {
-                var sketch = (ISketch)f.GetSpecificFeature2();
-                var rels = ArrayOf(sketch.RelationManager.GetRelations(0));
-                int fix = rels.Cast<ISketchRelation>().Count(r => new int[]{17,70,74}.Contains(r.GetRelationType()));
-                int dims = 0, driving = 0;
+        if(detailed || finalReview) {
+            var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var f in features) {
+                string type = f.GetTypeName2();
+                bool isSketch = type=="ProfileFeature" || type=="3DProfileFeature";
+                var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var displays = new HashSet<IDisplayDimension>();
                 var drivingNames = new List<string>();
-                for (var d = f.GetFirstDisplayDimension() as IDisplayDimension; d != null; d = f.GetNextDisplayDimension(d) as IDisplayDimension) {
-                    dims++;
-                    if (d.GetDimension2(0).DrivenState==(int)swDimensionDrivenState_e.swDimensionDriving) {
-                        driving++;
-                        drivingNames.Add(d.GetNameForSelection());
-                    }
+                for(var d=f.GetFirstDisplayDimension() as IDisplayDimension; d!=null; d=f.GetNextDisplayDimension(d) as IDisplayDimension) {
+                    if(!displays.Add(d)) throw new InvalidOperationException("Cyclic dimension inventory");
+                    string name=d.GetNameForSelection();
+                    if(String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("Missing dimension identity");
+                    if(!own.Add(name)) continue;
+                    all.Add(name);
+                    if(detailed && isSketch && d.GetDimension2(0).DrivenState==(int)swDimensionDrivenState_e.swDimensionDriving)
+                        drivingNames.Add(name);
                 }
-                var owner = f.GetOwnerFeature() as IFeature;
-                line += " sketch_status=" + sketch.GetConstrainedStatus() + " dims=" + dims + " driving=" + driving + " fix=" + fix + " owner=" + (owner==null ? "-" : owner.Name) + " driving_names=" + String.Join(",",drivingNames);
+                if(isSketch) {
+                    if(String.IsNullOrWhiteSpace(f.Name)) throw new InvalidOperationException("Missing sketch identity");
+                    Log("dimension_sketch_count="+own.Count+" id="+Uri.EscapeDataString(f.Name));
+                    if(own.Count>threshold) Log("dimension_necessity_review=required scope=sketch:"+f.Name+" count="+own.Count);
+                }
+                if(!detailed) continue;
+                string line = f.Name+" ["+type+"]";
+                if(isSketch) {
+                    var sketch=(ISketch)f.GetSpecificFeature2();
+                    var rels=ArrayOf(sketch.RelationManager.GetRelations(0));
+                    int fix=rels.Cast<ISketchRelation>().Count(r=>new int[]{17,70,74}.Contains(r.GetRelationType()));
+                    var owner=f.GetOwnerFeature() as IFeature;
+                    line+=" sketch_status="+sketch.GetConstrainedStatus()+" dims="+own.Count+" driving="+drivingNames.Count
+                        +" fix="+fix+" owner="+(owner==null ? "-" : owner.Name)+" driving_names="+String.Join(",",drivingNames);
+                }
+                Log(line);
             }
-            Log(line);
+            Log("dimension_count="+all.Count+" dimension_density_threshold="+threshold
+                +" dimension_necessity_review="+(all.Count>threshold ? "required" : "not_triggered")+" scope=model sketches="+sketchCount);
         }
         var bodies = ArrayOf(((IPartDoc)model).GetBodies2(0,false));
         Log("solid_count=" + bodies.Length);
@@ -158,9 +180,27 @@ public static class SolidWorksPart {
         return Tree(model).First(f=>f.GetTypeName2()=="RefPlane" && names.Contains(f.Name));
     }
     static void BuildExtrusion(IModelDoc2 model, IMathUtility math, string label, int axis,
-            double low, double high, bool cut, double[][][] polygons, double[][] circles) {
+            double low, double high, bool cut, double[][][] polygons, double[][] circles,
+            string fromFace=null, int direction=0, string endCondition=null) {
         model.ClearSelection2(true);
-        if(!Plane(model,axis).Select2(false,0)) throw new Exception("Cannot select base plane for " + label);
+        bool attached=!String.IsNullOrEmpty(fromFace);
+        double faceCoordinate=0;
+        if(attached) {
+            var body=OneSolid(model);
+            double x,y,z;
+            var vector=new double[3]; vector[axis]=fromFace=="max" ? 1 : -1;
+            if(!body.GetExtremePoint(vector[0],vector[1],vector[2],out x,out y,out z))
+                throw new Exception("Cannot measure exterior datum face");
+            faceCoordinate=new[]{x,y,z}[axis];
+            var support=ArrayOf(body.GetFaces()).Cast<IFace2>().FirstOrDefault(face=>{
+                var surface=(ISurface)face.GetSurface();
+                if(!surface.IsPlane()) return false;
+                var p=(double[])surface.PlaneParams;
+                return Math.Abs(p[axis])>0.999999 && Math.Abs(p[3+axis]-faceCoordinate)<1e-7;
+            });
+            if(support==null || !((IEntity)support).Select4(false,null))
+                throw new Exception("Cannot select exterior planar datum " + label);
+        } else if(!Plane(model,axis).Select2(false,0)) throw new Exception("Cannot select base plane for " + label);
         model.SketchManager.InsertSketch(true);
         var sketch=(ISketch)model.SketchManager.ActiveSketch;
         if(sketch==null) throw new Exception("Cannot start sketch " + label);
@@ -188,7 +228,9 @@ public static class SolidWorksPart {
                 }
             }
             foreach(var circle in circles) {
-                var p=Local(math,sketch,P(circle[0],circle[1],circle[2]));
+                var world=P(circle[0],circle[1],circle[2]);
+                if(attached) world[axis]=faceCoordinate*1000;
+                var p=Local(math,sketch,world);
                 if(model.SketchManager.CreateCircleByRadius(p[0],p[1],0,circle[3]/1000)==null)
                     throw new Exception("Could not create circle " + label);
             }
@@ -208,13 +250,14 @@ public static class SolidWorksPart {
         model.SketchManager.InsertSketch(true);
         profile.Name=label+"草图";
         if(!profile.Select2(false,0)) throw new Exception("Cannot select generated profile " + label);
-        bool reversed = cut ? normal[axis]>0 : normal[axis]<0;
+        int sign=direction==0 ? 1 : direction;
+        bool reversed = cut ? normal[axis]*sign>0 : normal[axis]*sign<0;
         double depth = (high-low)/1000;
-        double start = low/1000*normal[axis];
+        double start = attached ? 0 : low/1000*normal[axis];
         int startMode = Math.Abs(start)>1e-12 ? 3 : 0;
         IFeature feature;
         if(cut) {
-            feature=model.FeatureManager.FeatureCut4(true,false,reversed,0,0,depth,0,
+            feature=model.FeatureManager.FeatureCut4(true,false,reversed,endCondition=="through_all" ? 1 : 0,0,depth,0,
                 false,false,false,false,0,0,false,false,false,false,false,true,true,false,false,false,
                 startMode,Math.Abs(start),start<0,false);
         } else {
@@ -261,6 +304,17 @@ public static class SolidWorksPart {
                 throw new ArgumentException("A feature must have a valid axis and high > low");
             feature.polygons=feature.polygons ?? new double[0][][];
             feature.circles=feature.circles ?? new double[0][];
+            if(feature.direction!=0 && feature.direction!=1 && feature.direction!=-1)
+                throw new ArgumentException("Cut direction must be -1 or +1");
+            if(feature.direction!=0 && String.IsNullOrEmpty(feature.from_face))
+                throw new ArgumentException("Directed cuts require an exterior datum face");
+            if(!String.IsNullOrEmpty(feature.from_face) &&
+               (!feature.cut || (feature.from_face!="min" && feature.from_face!="max") || feature.polygons.Length!=0 || feature.direction==0))
+                throw new ArgumentException("Exterior face attachment requires a directed circular cut");
+            if(!String.IsNullOrEmpty(feature.end_condition) && feature.end_condition!="blind" && feature.end_condition!="through_all")
+                throw new ArgumentException("Unknown cut end condition");
+            if(feature.end_condition=="through_all" && (!feature.cut || String.IsNullOrEmpty(feature.from_face)))
+                throw new ArgumentException("Through-all needs an exterior face attached cut");
             if(feature.polygons.Length+feature.circles.Length==0)
                 throw new ArgumentException("A feature must have at least one sketch contour");
             foreach(var polygon in feature.polygons) {
@@ -282,7 +336,8 @@ public static class SolidWorksPart {
         try {
             var math=(IMathUtility)app.GetMathUtility();
             foreach(var feature in plan.features)
-                BuildExtrusion(model,math,feature.name,feature.axis,feature.low,feature.high,feature.cut,feature.polygons,feature.circles);
+                BuildExtrusion(model,math,feature.name,feature.axis,feature.low,feature.high,feature.cut,feature.polygons,feature.circles,
+                    feature.from_face,feature.direction,feature.end_condition);
             CheckEditable(model);
             model.ClearSelection2(true);
             model.ShowNamedView2("",7);
@@ -500,6 +555,7 @@ public static class SolidWorksPart {
             Log("STEP LoadFile4 error=" + error);
             if(model==null) {
                 var spec=(IDocumentSpecification)app.GetOpenDocSpec(path);
+                spec.DocumentType=1;
                 spec.Silent=true;
                 model=app.OpenDoc7(spec);
                 error=spec.Error;
@@ -560,7 +616,7 @@ public static class SolidWorksPart {
                     Activate(app,model);
                     TestDimension(model,String.IsNullOrWhiteSpace(editDimension) ? "__auto__" : editDimension,editFactor,volumeTolerance);
                     if(!String.IsNullOrWhiteSpace(preview)) Preview(app,model,preview);
-                    Audit(model);
+                    Audit(model, finalReview:true);
                     break;
             }
         } finally { CloseTaskDocument(app,model); }

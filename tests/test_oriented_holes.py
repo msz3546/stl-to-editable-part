@@ -48,7 +48,7 @@ class OrientedHoleTests(unittest.TestCase):
             source.write_bytes(ascii_stl(triangles))
             try:
                 report = convert(argparse.Namespace(input=source, output=output, report=None,
-                    units=units, holes='require', hole_diameter_mm=None, ocp_path=None))
+                    units=units, holes='require', hole_diameter_mm=None, ocp_path=None, delivery='faceted', hole_engine='paired', round_policy='infer', skip_deviation=True))
             except ValueError:
                 self.assertFalse(output.exists(), 'Invalid round trips must not be published')
                 raise
@@ -137,7 +137,7 @@ class OrientedHoleTests(unittest.TestCase):
             source, output = Path(directory)/'two.stl', Path(directory)/'two.step'
             source.write_bytes(ascii_stl(triangles))
             report = convert(argparse.Namespace(input=source, output=output, report=None,
-                units='mm', holes='require', hole_diameter_mm=None, ocp_path=None))
+                units='mm', holes='require', hole_diameter_mm=None, ocp_path=None, delivery='faceted', hole_engine='paired', round_policy='infer', skip_deviation=True))
         self.assertEqual(report['round_trip']['cylinder_count'], 2)
         self.assertEqual(sorted(round(h['start_mm'][0], 5) for h in report['holes']), [-3, 3])
 

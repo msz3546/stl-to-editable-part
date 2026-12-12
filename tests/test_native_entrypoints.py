@@ -62,6 +62,11 @@ class NativeEntrypointTests(unittest.TestCase):
         log=self.output(self.audit,'en-US','detailed')
         self.assertIn('name_reads=1;face_reads=1;sketch_reads=1',log)
 
+    def test_final_audit_counts_each_sketch_once_without_geometry_enumeration(self):
+        log = self.output(self.audit, 'en-US', 'final')
+        self.assertIn('name_reads=1;face_reads=0;sketch_reads=0', log)
+        self.assertEqual(workflow.dimension_counts(log), {'model': 1, 'sketch:empty': 1})
+
     def test_default_validation_always_tests_an_automatic_driver(self):
         for mode in ('Validate', 'RebuildValidate'):
             for option in ('default', '', '   '):
@@ -133,7 +138,7 @@ public static class Runner {
  static IEnumerable<IFeature> Tree(IModelDoc2 model) { var f=new IFeature();return Performance ? new[]{f,f} : new IFeature[0]; }
  static void Log(string text) { Console.WriteLine(text); }
  // METHODS
- public static void Main(string[] args) { System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo(args[0]);Performance=args.Length>1;Audit(new IModelDoc2(),args.Length>1 && args[1]=="detailed");if(Performance)Console.WriteLine("name_reads="+NameReads+";face_reads="+FaceReads+";sketch_reads="+SketchReads); }
+ public static void Main(string[] args) { System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.GetCultureInfo(args[0]);Performance=args.Length>1;Audit(new IModelDoc2(),args.Length>1 && args[1]=="detailed",args.Length>1 && args[1]=="final");if(Performance)Console.WriteLine("name_reads="+NameReads+";face_reads="+FaceReads+";sketch_reads="+SketchReads); }
 }
 """
 
@@ -159,7 +164,7 @@ public static class Runner {
  static void DefineSketches(IModelDoc2 model) {}
  static void SavePart(IModelDoc2 model,string path) {}
  static void Preview(ISldWorks app,IModelDoc2 model,string path) {}
- static void Audit(IModelDoc2 model,bool detailed=false) {}
+ static void Audit(IModelDoc2 model,bool detailed=false,bool finalReview=false) { if(!finalReview) throw new InvalidOperationException("Final audit missing"); }
  static IEnumerable<IFeature> Tree(IModelDoc2 model) { return new IFeature[0]; }
  static bool IsImported(IFeature f) { return false; }
  static void Log(string text) {}

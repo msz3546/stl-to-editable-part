@@ -48,7 +48,10 @@ def read(path):
 
 def measurements(shape):
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, props)
+    # Adaptive integration is needed for cylinders trimmed by intersection
+    # curves; the default integrator can report materially different volumes
+    # for equivalent parameterizations of an intersecting-bore model.
+    BRepGProp.VolumeProperties_s(shape, props, 1e-10, True, False)
     box = Bnd_Box()
     if hasattr(BRepBndLib, "AddOptimal_s"):
         BRepBndLib.AddOptimal_s(shape, box, False, False)

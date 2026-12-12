@@ -62,6 +62,8 @@ test('paths and output names containing template tokens remain literal', async (
   await ui.submit()
   assert.ok(prompt.includes('C:\\parts\\{unit}-{output}.stl'))
   assert.ok(prompt.includes('target-{path}.SLDPRT'))
+  assert.match(prompt, /more than 100 unique dimensions/)
+  assert.match(prompt, /two-way deviation/)
 })
 
 test('asynchronous session failure reports error instead of success', async () => {
