@@ -22,7 +22,7 @@ class MeshRoundTripTests(unittest.TestCase):
                 source.write_bytes(ascii_stl(triangles))
                 report = convert(argparse.Namespace(
                     input=source, output=output, report=None, units="mm",
-                    holes=holes, hole_diameter_mm=None, ocp_path=None))
+                    holes=holes, hole_diameter_mm=None, ocp_path=None, delivery='faceted', hole_engine='paired', round_policy='infer', skip_deviation=True))
                 self.assertTrue(output.is_file())
                 return report
         finally:

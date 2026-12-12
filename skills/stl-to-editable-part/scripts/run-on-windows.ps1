@@ -12,9 +12,12 @@ param(
     [string]$SwRoot,
     [string]$Template,
     [string]$ImportedPart,
+    [string]$VerifiedGeometryStep,
+    [string]$VerifiedGeometryReport,
     [string]$Plan,
     [switch]$PrepareOnly,
     [string]$ReuseVerified,
+    [string]$ResumeReview,
     [string]$EditDimension,
     [switch]$NoPreview
 )
@@ -67,8 +70,11 @@ $forward = @{
     '--sw-root' = $SwRoot
     '--template' = $Template
     '--imported-part' = $ImportedPart
+    '--verified-geometry-step' = $VerifiedGeometryStep
+    '--verified-geometry-report' = $VerifiedGeometryReport
     '--plan' = $Plan
     '--reuse-verified' = $ReuseVerified
+    '--resume-review' = $ResumeReview
     '--edit-dimension' = $EditDimension
 }
 foreach ($pair in $forward.GetEnumerator()) {
