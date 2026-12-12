@@ -2,12 +2,13 @@
 
 DeepSeek Harness 插件 `dsh-stl-to-editable-part`。它在左侧栏增加一个立方体入口，打开「STL 转可编辑零件」工作台；同时注册 `/stl-to-editable-part` 技能。安装后，工作台可以收集 STL 路径、单位和输出文件名，并在新会话中填入转换任务。
 
-v0.4.0 增加孔壁区域识别、几何偏差检查和尺寸数量审核。工作台生成任务，实际重建与验收在本机完成。
+v0.5.0 增加三类经过 SolidWorks 实测的原生特征。工作台生成任务，在本机根据网格证据选择建模方法并验收。
 
 | 环节 | 范围和限制 |
 | --- | --- |
 | [孔壁和曲面](skills/stl-to-editable-part/references/region-reconstruction.md) | 从孔壁、开口和邻面判断平底盲孔、台阶孔及斜孔。光滑 STEP 需覆盖全部源三角面，核对可能被误标为平面的区域，并双向采样。 |
-| [原生特征](skills/stl-to-editable-part/references/csg-native.md) | 凸平面包络可试验性重建部分钻尖、沉头和相交孔。自动原生计划仅覆盖轴对齐盒体和主轴圆柱孔。斜孔、锥段及复杂曲面仍需专门建模。 |
+| [原生孔特征](skills/stl-to-editable-part/references/csg-native.md) | 轴对齐盒体上的主轴圆孔、平底斜盲孔和斜通孔。斜孔使用可编辑的倾斜基准面和拉伸切除。钻尖、沉头锥段仅支持部分 STEP 重建。 |
+| [交汇圆角与曲面放样](skills/stl-to-editable-part/references/native-surfaces.md) | 按整件形状选择十二边等半径圆角盒体或双截面三次样条放样。变半径、任意自由曲面及不同类型的混合外形仍需逐区建模。 |
 | [验收与续接](skills/stl-to-editable-part/references/workflow.md) | 单草图或整件超过 100 个唯一尺寸时暂存候选。复核后用 `-ResumeReview` 续接。复用须保留新版验收记录、原生日志和零件。旧版验收记录缺少计数，需重新验证。 |
 
 ## 使用
@@ -26,7 +27,7 @@ v0.4.0 增加孔壁区域识别、几何偏差检查和尺寸数量审核。工�
 有 CLI 的用户也可以在目标 profile 安装。将命令中的 profile 和文件路径换成自己的值。
 
 ```powershell
-dsh plugin --profile desktop add 'file:C:/Downloads/dsh-stl-to-editable-part-0.4.0.tgz'
+dsh plugin --profile desktop add 'file:C:/Downloads/dsh-stl-to-editable-part-0.5.0.tgz'
 ```
 
 ## 运行环境
@@ -56,4 +57,4 @@ STL 没有单位。按毫米推定时，应在交付说明中写明。自动管�
 
 `dsh-stl-to-editable-part` adds a cube entry to the left sidebar and a conversion workbench. Enter an STL path and units, then open a new session with the conversion prompt drafted. The plugin also registers the `/stl-to-editable-part` skill.
 
-Conversion runs locally on Windows x64 and requires SolidWorks, Python 3.12 x64, NumPy, and OCP. The mesh pipeline targets one closed, oriented manifold. The pilot STEP engines handle selected blind, stepped, oblique and intersecting holes. Automatic native plans cover axis-aligned boxes with principal-axis cylindrical cuts. Smooth baselines require reviewed regions and two-way sampling. More than 100 unique dimensions in a sketch or part trigger a necessity review. Use `-ResumeReview` after documenting the decision. Legacy receipts require revalidation.
+Conversion runs locally on Windows x64 and requires SolidWorks, Python 3.12 x64, NumPy, and OCP. The mesh pipeline targets one closed, oriented manifold. Native planning supports selected principal and oblique cylindrical cuts in an axis-aligned box. Separate whole-body fits cover a box with one radius on all edges and a ruled loft between two cubic profiles. Variable-radius blends and general freeform patches need separate modeling. Smooth baselines require coverage checks and two-way sampling. More than 100 unique dimensions in a sketch or part trigger a necessity review. Use `-ResumeReview` after documenting the decision. Legacy receipts require revalidation.
