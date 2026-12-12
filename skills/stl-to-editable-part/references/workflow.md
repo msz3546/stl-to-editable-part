@@ -48,7 +48,7 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ## 已验证光滑基线与自动计划
 
-盒体与主轴孔的 CSG 报告可按 [CSG 与原生参数扩展](csg-native.md) 生成 `plan.json`，并通过 `--verified-geometry-step`、`--verified-geometry-report` 传入同一光滑基线；不要重新生成分面基线来验收圆化模型。两个新参数只用于 `--plan` 构建，检查来源、单位、STEP 哈希与完整光滑门禁。复用光滑基线时还要检查每张 CAD 面的内部采样数和两个方向的实际最大偏差。旧报告若缺少这些数据，应重新生成。STEP API 导入失败时按桌面导入副本回退。
+盒体与主轴孔、斜孔的 CSG 报告可按 [CSG 与原生参数扩展](csg-native.md) 生成 `plan.json`。交汇圆角及样条放样见[整件拟合与原生重建](native-surfaces.md)。使用 `--plan` 时通过 `--verified-geometry-step`、`--verified-geometry-report` 传入同一光滑基线。检查来源、单位、STEP 哈希与完整光滑门禁，确认每张 CAD 面的内部采样数和两个方向的实际最大偏差。旧报告若缺少这些数据，应重新生成。STEP API 导入失败时按桌面导入副本回退。
 
 ## 原生特征计划
 
@@ -73,7 +73,7 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ### 端面依附圆孔字段
 
-新增可选 `from_face: min|max`、`direction: -1|1`、`end_condition: blind|through_all`。仅用于圆切除；轮廓坐标仍按所选轴为0的虚拟基准输入，执行器将其放到实测外端面。盲孔以 `high-low` 为深度、起点跟随端面；贯穿孔使用 SW 原生贯穿终止。无这些字段时保留旧基准面与偏移起点行为。生成计划经过 OCP 重放对照后，仍必须做实际 SW 保存重开、驱动尺寸试改与恢复；自动计划不覆盖锥段、斜向基准和倒扣。
+主轴圆切除可用 `from_face: min|max`、`direction: -1|1`、`end_condition: blind|through_all`。轮廓坐标仍按所选轴为 0 的虚拟基准输入，执行器将其放到实测外端面。盲孔以 `high-low` 为深度、起点跟随端面，贯穿孔使用 SW 原生贯穿终止。无这些字段时保留旧基准面与偏移起点行为。斜孔使用 `oblique_cut` 的独立起点和法向。生成计划经过 OCP 重放对照后，仍须做实际 SW 保存重开、驱动尺寸试改与恢复。自动计划不覆盖锥段和倒扣。
 
 ## 验收
 
