@@ -121,14 +121,17 @@ def wall_planes(t, tol):
         levels, inv = np.unique(h[planar, 0], return_inverse=True)
         area = np.bincount(inv, weights=n[planar, axis] * sign)
         limit = np.prod(np.delete(extent, axis)) * .06
-        outer = (np.min if sign < 0 else np.max)(h)
-        if not np.any((np.abs(levels-outer) < tol) & (area >= limit)):
+        extreme = (np.min if sign < 0 else np.max)(h)
+        candidates = np.flatnonzero((np.abs(levels-extreme) < tol) & (area >= limit))
+        if len(candidates) != 1:
             continue
+        outer = levels[candidates[0]]
         distance = sign*(outer-levels)
         inner = np.flatnonzero((area <= -limit) & (distance > tol) & (distance < extent[axis]/4))
         if len(inner) == 1:
             i = inner[0]
             result[name] = dict(outer_mm=float(outer), inner_mm=float(levels[i]),
+                                outer_extent_delta_mm=float(abs(extreme-outer)),
                                 thickness_mm=float(distance[i]), inner_area_mm2=float(-area[i]))
     return result
 

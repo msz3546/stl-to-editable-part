@@ -113,6 +113,18 @@ class Compound(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ac.analyze(changed, tol)
 
+    def test_thickness_uses_plane_instead_of_nearby_corner(self):
+        wall = np.array([[10., 0, 0], [10., 10, 0], [10., 10, 10], [10., 0, 10]])
+        outside = triangles(wall, [(0, 1, 2), (0, 2, 3)])
+        inside = outside[:, ::-1]-[2., 0, 0]
+        corner = np.array([[[10., 0, 0], [10.004, 1, 0], [10., 1, 1]]])
+        t = np.r_[outside, inside, -outside[:, ::-1], corner]
+        right = ac.wall_planes(t, .015)["right"]
+        self.assertEqual(right["outer_mm"], 10.)
+        self.assertEqual(right["thickness_mm"], 2.)
+        self.assertAlmostEqual(right["outer_extent_delta_mm"], .004)
+        self.assertNotIn("right", ac.wall_planes(t, .001))
+
     def test_two_open_sides_required(self):
         walls = {"left": {"outer_mm": -5, "inner_mm": -4},
                  "right": {"outer_mm": 5, "inner_mm": 4}}
