@@ -1,4 +1,4 @@
-"""Reconstruct a reviewed all-edge round or two-section cubic loft from STL.
+"""Reconstruct a reviewed round, open shell or two-section cubic loft from STL.
 
 These are whole-body hypotheses. Never replace part of an arbitrary mesh by
 a bounding box or publish a plan when the complete hypothesis fails.
@@ -92,14 +92,17 @@ def verify_round_surfaces(shape, radius, fit):
     types = Counter(BRepAdaptor_Surface(f).GetType() for f in faces)
     if types != Counter({GeomAbs_Plane: 6, GeomAbs_Cylinder: 12, GeomAbs_Sphere: 8}):
         raise ValueError("Unexpected rounded-box face topology")
-    owners = []
     for face in faces:
         surf = BRepAdaptor_Surface(face)
         if surf.GetType() != GeomAbs_Plane:
             patch = surf.Cylinder() if surf.GetType() == GeomAbs_Cylinder else surf.Sphere()
             if abs(patch.Radius()-radius) > fit:
                 raise ValueError("Unexpected recovered radius")
-        owners.append(unique_edges(face))
+    return verify_tangencies(shape, faces, 48)
+
+
+def verify_tangencies(shape, faces, expected, wall_axis=None):
+    owners = [unique_edges(face) for face in faces]
     angles = []
     for edge in unique_edges(shape):
         if BRep_Tool.Degenerated_s(edge):
@@ -107,6 +110,15 @@ def verify_round_surfaces(shape, radius, fit):
         adjacent = [face for face, edges in zip(faces, owners) if any(edge.IsSame(e) for e in edges)]
         if len(adjacent) != 2:
             raise ValueError("Missing shared tangent edge")
+        if wall_axis is not None:
+            # The floor and rim meet the walls at intentional sharp edges.
+            surfaces = [BRepAdaptor_Surface(f) for f in adjacent]
+            if any(s.GetType() == GeomAbs_Plane and
+                   abs(s.Plane().Axis().Direction().Coord()[wall_axis]) > .999999
+                   for s in surfaces):
+                continue
+            if all(s.GetType() == GeomAbs_Plane for s in surfaces):
+                continue  # a measured square corner
         normals = []
         for face in adjacent:
             curve, surf = BRepAdaptor_Curve2d(edge, face), BRepAdaptor_Surface(face)
@@ -118,9 +130,9 @@ def verify_round_surfaces(shape, radius, fit):
                 values.append(du.Crossed(dv).Normalized())
             normals.append(values)
         angles.extend(math.degrees(math.acos(min(1., abs(a.Dot(b))))) for a,b in zip(*normals))
-    if len(angles) != 240 or not np.isfinite(angles).all() or max(angles) > .01:
+    if len(angles) != 5*expected or not np.isfinite(angles).all() or max(angles, default=0.) > .01:
         raise ValueError("Tangent continuity check failed")
-    return dict(tangent_edges=48, normal_sample_count=len(angles), max_normal_angle_deg=max(angles))
+    return dict(tangent_edges=expected, normal_sample_count=len(angles), max_normal_angle_deg=max(angles, default=0.))
 
 
 def cubic_basis(t):
@@ -199,14 +211,31 @@ def spline_loft(mesh, fit):
     return builder.Shape(), [feature], dict(max_vertex_residual_mm=error, sections=2, poles_per_section=4)
 
 
+def select_shape(mesh, family, fit, builders):
+    if family != "auto":
+        return family, builders[family](mesh, fit)
+    matches, failures = [], []
+    for name, build in builders.items():
+        try:
+            matches.append((name, build(mesh, fit)))
+        except ValueError as error:
+            failures.append(f"{name}: {error}")
+    if not matches:
+        raise ValueError("No complete envelope fit. "+" | ".join(failures))
+    if len(matches) != 1:
+        raise ValueError("Ambiguous shape. Review the source and explicitly choose a family.")
+    return matches[0]
+
+
 def prepare(source, output, family, units="mm", fit=.0001, maximum=.05, spacing=3., budget=150000):
-    if family not in ("rounded_box", "spline_loft") or not all(math.isfinite(x) and x > 0 for x in (fit, maximum, spacing)):
+    from rounded_shell import rounded_shell, verify_shell
+    builders = {"rounded_box": rounded_box, "spline_loft": spline_loft, "rounded_shell": rounded_shell}
+    if family not in (*builders, "auto") or not all(math.isfinite(x) and x > 0 for x in (fit, maximum, spacing)):
         raise ValueError("Supply a supported family and positive finite tolerances")
     if output.exists():
         raise FileExistsError("Use a new output directory")
     mesh = load_mesh(source, UNIT_IN_MM[units])
-    build = rounded_box if family == "rounded_box" else spline_loft
-    shape, features, evidence = build(mesh, fit)
+    family, (shape, features, evidence) = select_shape(mesh, family, fit, builders)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp)/"candidate"
@@ -221,6 +250,8 @@ def prepare(source, output, family, units="mm", fit=.0001, maximum=.05, spacing=
             raise ValueError("Expected one valid closed solid")
         if family == "rounded_box":
             evidence.update(verify_round_surfaces(candidate, evidence["radius_mm"], fit))
+        elif family == "rounded_shell":
+            evidence.update(verify_shell(candidate, evidence, fit, verify_tangencies))
         elif trip["faces"] != 6:
             raise ValueError("Unexpected loft topology")
         samples = deviation(mesh, candidate, spacing, budget, min(maximum/4, spacing/4), maximum)
@@ -247,7 +278,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--family", choices=("rounded_box", "spline_loft"), required=True)
+    parser.add_argument("--family", choices=("rounded_box", "spline_loft", "rounded_shell", "auto"), required=True)
     parser.add_argument("--units", choices=tuple(UNIT_IN_MM), default="mm")
     parser.add_argument("--fit-tolerance-mm", type=float, default=.0001)
     parser.add_argument("--max-deviation-mm", type=float, default=.05)

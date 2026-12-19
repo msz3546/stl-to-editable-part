@@ -126,6 +126,30 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             workflow.verified_candidate(receipt, self.identity)
 
+    def test_native_step_and_evidence_are_required_for_new_export_receipts(self):
+        _, record = self.candidate_record()
+        step, _, data = self.verified_geometry()
+        export = self.work / "native-export.step"
+        export.write_bytes(step.read_bytes())
+        log = self.work / "02-rebuild-validate.log"
+        log.write_bytes(b"native_export=native-export.step\n"+log.read_bytes())
+        record.update(audit_sha256=workflow.hash_file(log), geometry_step_sha256="baseline")
+        with self.assertRaisesRegex(ValueError, "export evidence"):
+            workflow.save_receipt(self.work, record)
+        report = self.work / "native-export.json"
+        data.update(step_sha256=workflow.hash_file(export), baseline_sha256="baseline",
+                    part_sha256=record["sha256"], source_sha256=self.identity["source_sha256"])
+        report.write_text(json.dumps(data))
+        record["native_export_sha256"] = workflow.hash_file(report)
+        receipt = workflow.save_receipt(self.work, record)
+        workflow.verified_candidate(receipt, self.identity)
+        export.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "Native export"):
+            workflow.verified_candidate(receipt, self.identity)
+        report.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "export evidence"):
+            workflow.verified_candidate(receipt, self.identity)
+
     def test_dense_part_waits_for_bound_review_then_resumes_without_cad(self):
         candidate, record = self.candidate_record(count=101, total=104)
         with self.assertRaisesRegex(ValueError, "necessity review"):

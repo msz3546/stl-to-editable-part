@@ -15,6 +15,7 @@ param(
     [string]$VerifiedGeometryStep,
     [string]$VerifiedGeometryReport,
     [string]$Plan,
+    [ValidateSet('auto','rounded_shell','rounded_box','spline_loft')][string]$FitEnvelope,
     [switch]$PrepareOnly,
     [string]$ReuseVerified,
     [string]$ResumeReview,
@@ -73,6 +74,7 @@ $forward = @{
     '--verified-geometry-step' = $VerifiedGeometryStep
     '--verified-geometry-report' = $VerifiedGeometryReport
     '--plan' = $Plan
+    '--fit-envelope' = $FitEnvelope
     '--reuse-verified' = $ReuseVerified
     '--resume-review' = $ResumeReview
     '--edit-dimension' = $EditDimension

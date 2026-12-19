@@ -48,10 +48,30 @@ def load_mesh(path, scale=1.):
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError('Scale must be positive and finite')
     data = Path(path).read_bytes()
-    raw = np.asarray(list(parse_triangles(data)), dtype=float) * scale
+    count = int.from_bytes(data[80:84], "little")
+    if count and len(data) == 84+50*count:
+        # Decode the binary records directly, without millions of Python tuples.
+        dtype = np.dtype([("normal", "<f4", 3), ("vertices", "<f4", (3,3)), ("attr", "<u2")])
+        raw = np.frombuffer(data, dtype=dtype, count=count, offset=84)["vertices"].astype(float)
+        raw *= scale
+    else:
+        raw = np.asarray(list(parse_triangles(data)), dtype=float) * scale
     if raw.size == 0 or not np.isfinite(raw).all():
         raise ValueError('Empty or nonfinite mesh')
-    vertices, ids = np.unique(raw.reshape(-1, 3).round(8), axis=0, return_inverse=True)
+    np.round(raw, 8, out=raw)
+    # Diagnose bad facets in source order before allocating adjacency and sorting.
+    bad_count, examples = 0, []
+    for start in range(0, len(raw), 65536):
+        chunk = raw[start:start+65536]
+        vectors = np.cross(chunk[:, 1]-chunk[:, 0], chunk[:, 2]-chunk[:, 0])
+        bad = np.flatnonzero(np.linalg.norm(vectors, axis=1) <= 1e-14)
+        bad_count += len(bad)
+        examples.extend((bad[:10-len(examples)]+start).tolist())
+    if bad_count:
+        raise ValueError(f"Degenerate triangle after numerical-noise weld: {bad_count} total, "
+                         f"first zero-based triangle IDs {examples}")
+    vertices, ids = np.unique(raw.reshape(-1, 3), axis=0, return_inverse=True)
+    del raw, chunk, vectors
     triangles = ids.reshape(-1, 3)
     corners = vertices[triangles]
     local = corners - vertices[0]

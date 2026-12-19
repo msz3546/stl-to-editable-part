@@ -11,7 +11,7 @@ description: Rebuild STL or 3MF meshes as editable native SolidWorks SLDPRT part
 
 重建以用户原件及其明确要求的修改为准，先读 [原件一致性与装配交付](references/source-consistency.md)。保留组件实例、单位、几何与位置；原件有明确装配布局且用户未限定只要散件时，交付对应 `.SLDASM` 及配套零件。单件验收不能替代装配一致性检查；未恢复的组成、位置或几何必须明确说明。
 
-按几何证据选择原生建模方法。轴对齐盒体上的主轴孔、斜向平底盲孔和斜通孔先按 [孔壁与原生切除计划](references/csg-native.md) 复核 CSG 几何。十二边等半径圆角盒体、双截面三次样条放样分别使用 `plan_envelope.py`，见 [交汇圆角、放样及斜孔](references/native-surfaces.md)。这些整件拟合方法各有适用范围。锥段、变半径圆角、任意自由曲面和混合外形按原件逐区建模，禁止删除无法解释的特征来匹配模板。
+按几何证据选择原生建模方法。等厚开口盒、十二边等半径圆角实心盒、双截面三次样条放样可用 `-FitEnvelope auto` 检查唯一匹配，或用 `plan_envelope.py` 单独检查拟合。详见[抽壳、交汇圆角、放样及斜孔](references/native-surfaces.md)。轴对齐盒体上的主轴孔、斜向平底盲孔和斜通孔先按 [孔壁与原生切除计划](references/csg-native.md) 复核 CSG 几何。锥段、变半径、挂钩、筋条及复杂混合外形按原件逐区建模，禁止删除无法解释的特征来匹配模板。
 
 孔壁区域识别、盲孔/台阶/斜孔候选和双向采样验证见 [区域识别与交付门禁](references/region-reconstruction.md)。新识别结果是原生特征计划的测量依据，不能据此声称已自动生成相应 SW 特征。当前 `convert_part.py` 准备阶段继续生成明确标记的分面工作基线；最终原生零件另按本技能验收，复杂曲面还需与源网格做双向采样及连接连续性检查。
 
@@ -20,7 +20,7 @@ description: Rebuild STL or 3MF meshes as editable native SolidWorks SLDPRT part
 SolidWorks 原生控制优先复用已验证的 64 位隔离 Python 环境及 `pywin32` / `comtypes`，在能访问实际 CAD 实例的 Windows 交互会话运行。先按 [Python COM 控制](references/python-com-control.md) 检查环境和连接，再执行建模；现有计划可继续用本技能的 PowerShell/C# 重建与验收。网格阶段的 NumPy/OCP 依赖单独核对。
 
 1. 确认输入、单位、左右件和交付位置，保存源哈希、组件/实例清单和坐标变换，分清原始装配与打印摆放。按毫米推定时，在交付中说明。每件使用单独的工作目录，总装保留各件对应关系，续接同一任务时复用它。
-2. 重出同一份已验收零件时，用 `-ReuseVerified` 传入原任务的 `verified-result.json`，见 [复用已验收结果](references/workflow.md#复用已验收结果)。斜孔、整件圆角或放样计划需同时传入 `-Plan`、`-VerifiedGeometryStep`、`-VerifiedGeometryReport`。其他新件可从 `-PrepareOnly` 开始，按 [原生特征计划](references/workflow.md#原生特征计划) 和 [光滑曲面验证](references/smooth-surfaces.md) 测量几何，再创建 SolidWorks 原生特征。
+2. 重出同一份已验收零件时，用 `-ReuseVerified` 传入原任务的 `verified-result.json`，见 [复用已验收结果](references/workflow.md#复用已验收结果)。`-FitEnvelope` 自动准备光滑基线和原生计划。已有抽壳、斜孔、整件圆角或放样计划时同时传入 `-Plan`、`-VerifiedGeometryStep`、`-VerifiedGeometryReport`。其他新件可从 `-PrepareOnly` 开始，按 [原生特征计划](references/workflow.md#原生特征计划) 和 [光滑曲面验证](references/smooth-surfaces.md) 测量几何，再创建 SolidWorks 原生特征。
 
    ```powershell
    & '<技能目录>\scripts\run-on-windows.ps1' -Source '.\零件.stl' -WorkDir '.\work\零件' -Units mm -PrepareOnly

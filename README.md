@@ -2,13 +2,14 @@
 
 DeepSeek Harness 插件 `dsh-stl-to-editable-part`。它在左侧栏增加一个立方体入口，打开「STL 转可编辑零件」工作台；同时注册 `/stl-to-editable-part` 技能。安装后，工作台可以收集 STL 路径、单位和输出文件名，并在新会话中填入转换任务。
 
-v0.5.0 增加三类经过 SolidWorks 实测的原生特征。工作台生成任务，在本机根据网格证据选择建模方法并验收。
+v0.6.0 支持用原生圆角和抽壳重建等厚开口盒。一个尺寸驱动四面侧壁和底板，同半径的立边共用一个圆角特征。工作台生成任务，实际重建与验收在本机完成。
 
 | 环节 | 范围和限制 |
 | --- | --- |
 | [孔壁和曲面](skills/stl-to-editable-part/references/region-reconstruction.md) | 从孔壁、开口和邻面判断平底盲孔、台阶孔及斜孔。光滑 STEP 需覆盖全部源三角面，核对可能被误标为平面的区域，并双向采样。 |
 | [原生孔特征](skills/stl-to-editable-part/references/csg-native.md) | 轴对齐盒体上的主轴圆孔、平底斜盲孔和斜通孔。斜孔使用可编辑的倾斜基准面和拉伸切除。钻尖、沉头锥段仅支持部分 STEP 重建。 |
-| [交汇圆角与曲面放样](skills/stl-to-editable-part/references/native-surfaces.md) | 按整件形状选择十二边等半径圆角盒体或双截面三次样条放样。变半径、任意自由曲面及不同类型的混合外形仍需逐区建模。 |
+| [整件自动识别](skills/stl-to-editable-part/references/native-surfaces.md) | `-FitEnvelope auto` 在等厚开口盒、十二边同半径圆角实心盒、双截面三次样条放样中检查唯一匹配。带额外孔槽、挂钩、筋条或任意曲面的混合件仍需逐区建模。 |
+| [重开后复测](skills/stl-to-editable-part/references/workflow.md) | 这三类计划和斜孔计划自动从重开的零件导出 STEP，再对照原网格双向采样。带有导出记录的任务复用时会核对导出件和报告。 |
 | [验收与续接](skills/stl-to-editable-part/references/workflow.md) | 单草图或整件超过 100 个唯一尺寸时暂存候选。复核后用 `-ResumeReview` 续接。复用须保留新版验收记录、原生日志和零件。旧版验收记录缺少计数，需重新验证。 |
 
 ## 使用
@@ -27,7 +28,7 @@ v0.5.0 增加三类经过 SolidWorks 实测的原生特征。工作台生成任�
 有 CLI 的用户也可以在目标 profile 安装。将命令中的 profile 和文件路径换成自己的值。
 
 ```powershell
-dsh plugin --profile desktop add 'file:C:/Downloads/dsh-stl-to-editable-part-0.5.0.tgz'
+dsh plugin --profile desktop add 'file:C:/Downloads/dsh-stl-to-editable-part-0.6.0.tgz'
 ```
 
 ## 运行环境
@@ -57,4 +58,4 @@ STL 没有单位。按毫米推定时，应在交付说明中写明。自动管�
 
 `dsh-stl-to-editable-part` adds a cube entry to the left sidebar and a conversion workbench. Enter an STL path and units, then open a new session with the conversion prompt drafted. The plugin also registers the `/stl-to-editable-part` skill.
 
-Conversion runs locally on Windows x64 and requires SolidWorks, Python 3.12 x64, NumPy, and OCP. The mesh pipeline targets one closed, oriented manifold. Native planning supports selected principal and oblique cylindrical cuts in an axis-aligned box. Separate whole-body fits cover a box with one radius on all edges and a ruled loft between two cubic profiles. Variable-radius blends and general freeform patches need separate modeling. Smooth baselines require coverage checks and two-way sampling. More than 100 unique dimensions in a sketch or part trigger a necessity review. Use `-ResumeReview` after documenting the decision. Legacy receipts require revalidation.
+Conversion runs locally on Windows x64 and requires SolidWorks, Python 3.12 x64, NumPy, and OCP. Use a single closed, oriented manifold. `-FitEnvelope auto` checks for a constant-thickness open box, a solid box with one radius on all edges or a two-section cubic loft. A separate workflow supports selected principal and oblique cylindrical cuts. The three whole-body fits and oblique cuts include two-way sampling of the reopened SolidWorks export. Variable-radius blends and general freeform patches need separate modeling. More than 100 unique dimensions in a sketch or part trigger a necessity review. Use `-ResumeReview` after documenting the decision.
