@@ -161,6 +161,7 @@ public static class Runner {
  class Plan {}
  static Plan RebuildFromPlan(ISldWorks app,string a,string b,string c) { return new Plan(); }
  static void VerifySpecialFeatures(IModelDoc2 m,Plan plan,bool radius,double factor,double tolerance) {}
+ static void ExportSpecialStep(IModelDoc2 m,Plan plan,string source) {}
  static void CheckEditable(IModelDoc2 model) {}
  static void OneSolid(IModelDoc2 model) {}
  static void DefineSketches(IModelDoc2 model) {}

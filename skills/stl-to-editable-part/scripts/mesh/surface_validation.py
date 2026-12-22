@@ -1,6 +1,5 @@
 """Bidirectional sampled boundary distances; never a certified Hausdorff bound."""
 from __future__ import annotations
-import heapq
 import json
 import math
 from pathlib import Path
@@ -63,20 +62,36 @@ class MeshDistance:
         build(np.arange(len(self.triangles)))
 
     def distance(self, point):
-        best, pending = np.inf, [(0., 0)]
-        while pending:
-            lower, index = heapq.heappop(pending)
-            if lower > best:
-                continue
+        return float(self.distances(np.asarray(point)[None, :])[0])
+
+    def distances(self, points):
+        """Traverse the triangle tree in bounded batches, pruning each query independently."""
+        points = np.asarray(points, dtype=float)
+        best = np.full(len(points), np.inf)
+
+        def visit(index, rows):
             lo, hi, left, right, ids = self.nodes[index]
+            p = points[rows]
+            bound = np.linalg.norm(np.maximum(np.maximum(lo-p, p-hi), 0.), axis=1)
+            rows = rows[bound <= best[rows]]
+            if not len(rows):
+                return
             if ids is not None:
-                best = min(best, float(min(point_triangle_distances(point, self.triangles[ids]))))
-            else:
-                for child in (left, right):
-                    a, b = self.nodes[child][:2]
-                    bound = float(np.linalg.norm(np.maximum(np.maximum(a-point, point-b), 0)))
-                    if bound <= best:
-                        heapq.heappush(pending, (bound, child))
+                # One query/triangle pair per row of the existing distance kernel.
+                triangles = np.tile(self.triangles[ids], (len(rows), 1, 1))
+                d = point_triangle_distances(np.repeat(points[rows], len(ids), axis=0), triangles)
+                best[rows] = np.minimum(best[rows], d.reshape(len(rows), len(ids)).min(axis=1))
+                return
+            # A nearby child first gives a useful bound for the other child.
+            center = points[rows].mean(axis=0)
+            def cost(child):
+                a, b = self.nodes[child][:2]
+                return np.linalg.norm(np.maximum(np.maximum(a-center, center-b), 0.))
+            for child in sorted((left, right), key=cost):
+                visit(child, rows)
+
+        for start in range(0, len(points), 512):
+            visit(0, np.arange(start, min(start+512, len(points))))
         return best
 
 
@@ -113,13 +128,19 @@ def deviation(mesh, shape, spacing, max_samples=50000, tessellation_mm=.01, max_
     shells = subshapes(shape, TopAbs_SHELL)
     if len(shells) != 1:
         raise ValueError('Deviation requires one closed boundary shell')
-    forward = []
-    for point in source_points:
-        query = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*point)).Vertex(), shells[0])
+    # Shared vertices and midpoints are frequent. Reuse only exactly equal
+    # coordinates and restore their original weights for all reported statistics.
+    unique_source, source_ids = np.unique(source_points, axis=0, return_inverse=True)
+    forward = np.empty(len(unique_source))
+    query = BRepExtrema_DistShapeShape()
+    query.LoadS2(shells[0])
+    for i, point in enumerate(unique_source):
+        query.LoadS1(BRepBuilderAPI_MakeVertex(gp_Pnt(*point)).Vertex())
         query.Perform()
         if not query.IsDone() or query.NbSolution() < 1:
             raise ValueError('Mesh-to-CAD boundary distance failed')
-        forward.append(query.Value())
+        forward[i] = query.Value()
+    forward = forward[source_ids.reshape(-1)]
     if max_allowed_mm is not None and max(forward) > max_allowed_mm:
         raise ValueError(f'Sampled surface deviation {max(forward):g} mm exceeds {max_allowed_mm:g} mm; no output published')
     mesher = BRepMesh_IncrementalMesh(shape, tessellation_mm, False, .15, False)
@@ -152,13 +173,17 @@ def deviation(mesh, shape, spacing, max_samples=50000, tessellation_mm=.01, max_
         interior_counts.append(interior)
     target_points = np.asarray(target_points)
     reference = MeshDistance(mesh.corners)
-    reverse = [reference.distance(p) for p in target_points]
+    unique_target, target_ids = np.unique(target_points, axis=0, return_inverse=True)
+    reverse = reference.distances(unique_target)[target_ids.reshape(-1)]
+    if max_allowed_mm is not None and max(reverse) > max_allowed_mm:
+        raise ValueError(f'Reverse sampled surface deviation {max(reverse):g} mm exceeds {max_allowed_mm:g} mm; no output published')
     return {'method': 'deterministic bidirectional sampled boundary distances',
             'certified_hausdorff_bound': False, 'sample_spacing_mm': spacing,
             'max_samples_per_direction': max_samples, 'cad_tessellation_deflection_mm': tessellation_mm,
             'triangle_interiors_and_edge_midpoints_sampled': True,
             'cad_samples_evaluated_on_exact_surfaces': True,
             'cad_face_interior_sample_counts': interior_counts,
+            'unique_mesh_queries': len(unique_source), 'unique_cad_queries': len(unique_target),
             'mesh_to_cad': statistics(forward, source_points),
             'cad_to_mesh': statistics(reverse, target_points)}
 

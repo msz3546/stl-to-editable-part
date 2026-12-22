@@ -10,6 +10,10 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 
 ## 续接任务
 
+对[等厚开口盒、整件圆角和双截面放样](native-surfaces.md)可用 `-FitEnvelope auto` 直接生成计划并验收。每次拟合创建独立的 `fit-*` 目录。失败后可用已通过的拟合文件和 `-Plan` 续接。二进制 STL 的区域读取器会分块检查退化面，报告总数和最多十个从 0 开始的原始面号。先核查这些位置及附近的拓扑。
+
+多实例时可在当前进程设置环境变量 `STL_TO_PART_SW_PID` 为已核实的空闲 SolidWorks 实例进程号。指定后各建模阶段仅连接该实例，找不到、正在执行命令或已有文档时停止。未指定时沿用原有的连接方式。
+
 原生控制采用 [隔离 Python 与桌面会话](python-com-control.md) 的已验证路线。模块可导入、COM 可连接、建模可用和几何验收是不同检查；连接成功后仍按下文完成模型验证。遇到沙箱附着失败，先按宿主授权流程核对正常 Windows 会话，避免把会话隔离误判为 STEP 损坏。
 
 `--prepare-only` 在 `--work-dir/mesh-stage/` 生成供测量的 `geometry.step`、`geometry.json` 和记录源 STL 哈希、单位及孔处理选项的 `mesh-request.json`。三个文件在临时目录完整生成后一起提交；准备失败或进程中断后可以直接重试。以命令输出中的 `step` 和 `geometry_report` 路径为准。旧版本工作目录中的完整缓存仍可原地复用；已有不完整的旧缓存不会被自动删除，请换新工作目录。准备过程可独立运行。实测后用相同源与选项加 `--plan`，重用中间 STEP。变更单位、孔径或输入后使用新的工作目录。
@@ -35,6 +39,8 @@ Python 3.10+、NumPy、Open CASCADE 的 `OCP` 绑定、Windows PowerShell 5.1 �
 ```
 
 ## 复用已验收结果
+
+对有 `native_export_sha256` 的任务还需保留同目录的 `native-export.step` 和 `native-export.json`。复用时核对导出报告、导出件、零件、源 STL、光滑基线的哈希关联及双向采样。采样时只合并坐标完全相同的查询，计算统计值时还原每次出现的权重。旧版记录若无导出证据，只能说明旧版已检查的范围。需要重开导出复测时重新执行建模验收。
 
 转换脚本通过 SolidWorks 验收后，在对应 `native-*` 目录写入 `verified-result.json` 并输出其路径。把第 2 版记录、同目录的 `editable.SLDPRT` 和 `02-rebuild-validate.log` 一起保留。旧版记录缺少最终尺寸证据，须按原计划重新验证。再次交付同一几何和验收结果时，可以直接复制以前通过验收的文件。入口核对源 STL 和零件的 SHA-256、源单位及孔处理选项。
 

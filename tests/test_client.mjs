@@ -65,6 +65,8 @@ test('paths and output names containing template tokens remain literal', async (
   assert.match(prompt, /more than 100 unique dimensions/)
   assert.match(prompt, /two-way deviation/)
   assert.match(prompt, /oblique cuts, intersecting fillets and two-section cubic lofts/)
+  assert.match(prompt, /-FitEnvelope auto/)
+  assert.match(prompt, /reopened exports/)
 })
 
 test('asynchronous session failure reports error instead of success', async () => {

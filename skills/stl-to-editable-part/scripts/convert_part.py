@@ -206,7 +206,8 @@ def stage_part(path, job, name):
 
 
 def check_plan_source(plan, report):
-    if not isinstance(plan, dict) or not isinstance(plan.get("features"), list):
+    if (not isinstance(plan, dict) or not isinstance(plan.get("features"), list)
+            or not plan["features"] or not all(isinstance(f, dict) for f in plan["features"])):
         raise ValueError("Expected a feature plan")
     if "source_sha256" in plan and plan["source_sha256"] != report["mesh"]["source_sha256"]:
         raise ValueError("Plan was inferred from a different source")
@@ -214,14 +215,76 @@ def check_plan_source(plan, report):
         raise ValueError("Plan and STEP baseline do not match")
     if "analysis_sha256" in plan and plan["analysis_sha256"] != report.get("surface_analysis", {}).get("analysis_sha256"):
         raise ValueError("Plan was inferred from a different region analysis")
-    if any(isinstance(f, dict) and f.get("kind") for f in plan["features"]):
+    kinds = [f.get("kind") for f in plan["features"] if f.get("kind")]
+    if kinds:
         if (not plan.get("source_sha256") or not plan.get("baseline_sha256")
                 or report.get("delivery_gate", {}).get("mode") != "smooth"):
             raise ValueError("Special features need a source-bound smooth baseline")
-        if (any(f.get("kind") == "oblique_cut" for f in plan["features"] if isinstance(f, dict))
-                and not plan.get("analysis_sha256")):
+        if "oblique_cut" in kinds and not plan.get("analysis_sha256"):
             raise ValueError("Oblique cuts need a matching region analysis")
+        for kind, family in (("open_shell", "rounded_shell"), ("box_fillet", "rounded_box"),
+                             ("spline_loft", "spline_loft")):
+            if kind in kinds and (report.get("family") != family or plan.get("plan_route") != family):
+                raise ValueError("Plan and fitted shape family do not match")
         check_smooth_samples(report)
+
+
+def check_native_export(job, source, report, plan, ocp_path=None):
+    """Sample the actual reopened SW export with the same budget as the source fit."""
+    if ocp_path:
+        sys.path.insert(0, str(ocp_path.resolve(strict=True)))
+    from plan_envelope import (deviation, load_mesh, measurements, read,
+                               verify_round_surfaces, verify_tangencies)
+    from rounded_shell import verify_shell
+    path = job / "native-export.step"
+    digest = hash_file(path)
+    mesh = load_mesh(source, UNIT_IN_MM[report["input_units"]])
+    if mesh.source_sha256 != report["mesh"]["source_sha256"]:
+        raise ValueError("Source changed before native export verification")
+    shape = read(path)
+    trip = measurements(shape)
+    if not trip["valid"] or trip["solids"] != 1 or trip["shells"] != 1:
+        raise ValueError("Reopened native export must have one valid solid and one shell")
+    family = report.get("family")
+    evidence = report.get("fit_evidence", {})
+    continuity = None
+    if family == "rounded_shell":
+        continuity = verify_shell(shape, evidence, report["fit_tolerance_mm"], verify_tangencies)
+    elif family == "rounded_box":
+        continuity = verify_round_surfaces(shape, evidence["radius_mm"], report["fit_tolerance_mm"])
+    elif family == "spline_loft" and trip["faces"] != 6:
+        raise ValueError("Unexpected surface count on the reopened loft")
+    policy = report["sampled_deviation"]
+    limit = report["delivery_gate"]["max_allowed_sampled_deviation_mm"]
+    samples = deviation(mesh, shape, policy["sample_spacing_mm"], policy["max_samples_per_direction"],
+                        policy["cad_tessellation_deflection_mm"], limit)
+    measured = dict(round_trip=trip, sampled_deviation=samples, continuity=continuity,
+                    delivery_gate=dict(max_allowed_sampled_deviation_mm=limit),
+                    source_sha256=mesh.source_sha256, step_sha256=digest,
+                    baseline_sha256=plan["baseline_sha256"], part_sha256=hash_file(job / "editable.SLDPRT"))
+    check_smooth_samples(measured)
+    if hash_file(path) != digest:
+        raise ValueError("Native STEP changed during verification")
+    with (job / "native-export.json").open("x", encoding="utf-8") as stream:
+        json.dump(measured, stream, indent=2, allow_nan=False)
+    return measured
+
+
+def check_export_evidence(job, record, log):
+    marker = "native_export=native-export.step" in log.splitlines()
+    if not marker and "native_export_sha256" not in record:
+        return  # Ordinary extrusion or an older receipt without an export claim.
+    path = job / "native-export.json"
+    if not marker or not path.is_file() or hash_file(path) != record.get("native_export_sha256"):
+        raise ValueError("Native export evidence is missing or changed")
+    data = read_json(path)
+    step = job / "native-export.step"
+    if (not step.is_file() or data.get("step_sha256") != hash_file(step)
+            or data.get("part_sha256") != record.get("sha256")
+            or data.get("baseline_sha256") != record.get("geometry_step_sha256")
+            or data.get("source_sha256") != record["input"]["source_sha256"]):
+        raise ValueError("Native export does not match this part, source or baseline")
+    check_smooth_samples(data)
 
 
 def build_part(args, source, work, step, report):
@@ -231,7 +294,8 @@ def build_part(args, source, work, step, report):
     baseline = job / "baseline.SLDPRT"
     staged_plan = job / 'plan.json'
     shutil.copyfile(args.plan.resolve(strict=True), staged_plan)
-    check_plan_source(read_json(staged_plan), report)
+    plan = read_json(staged_plan)
+    check_plan_source(plan, report)
     if args.imported_part:
         seed = stage_part(args.imported_part, job, "imported")
     else:
@@ -260,6 +324,8 @@ def build_part(args, source, work, step, report):
         validate["Preview"] = job / "review.bmp"
     sw(args, job, "RebuildValidate", "02-rebuild-validate", Source=staged_plan,
        Destination=defined, Template=args.template.resolve(strict=True) if args.template else None, **validate)
+    if any(f.get("kind") for f in plan["features"]):
+        check_native_export(job, source, report, plan, args.ocp_path)
     if hash_file(source) != report["mesh"]["source_sha256"]:
         raise ValueError("The source STL changed during conversion. Rerun with a new work directory.")
     return defined, job
@@ -290,7 +356,9 @@ def check_dimension_evidence(job, record, review=None):
     log = job / "02-rebuild-validate.log"
     if not log.is_file() or hash_file(log) != record.get("audit_sha256"):
         raise ValueError("Final audit log is missing or changed. Revalidate this part.")
-    counts = dimension_counts(log.read_text(encoding="utf-8", errors="replace"))
+    contents = log.read_text(encoding="utf-8", errors="replace")
+    check_export_evidence(job, record, contents)
+    counts = dimension_counts(contents)
     if review is not None and (not isinstance(review, dict) or review.get("part_sha256") != record["sha256"]):
         raise ValueError("Dimension review does not match this part")
     return review_dimension_counts(counts, review=review)
@@ -370,6 +438,8 @@ def main():
     parser.add_argument("--verified-geometry-report", type=Path)
     route = parser.add_mutually_exclusive_group(required=True)
     route.add_argument("--plan", type=Path)
+    route.add_argument("--fit-envelope", choices=("auto", "rounded_shell", "rounded_box", "spline_loft"),
+                       help="fit one complete supported shape and rebuild its native features")
     route.add_argument("--prepare-only", action="store_true", help="prepare the STEP and geometry report for a native plan")
     route.add_argument("--reuse-verified", type=Path, metavar="VERIFIED-RESULT.JSON")
     route.add_argument("--resume-review", type=Path, metavar="PENDING-REVIEW.JSON")
@@ -384,6 +454,8 @@ def main():
     if args.verified_geometry_step and (not args.plan or args.holes != 'auto' or args.hole_diameter_mm is not None):
         parser.error('Verified geometry is for --plan builds and defines its own hole reconstruction recipe.')
     reuse = args.reuse_verified or args.resume_review
+    if args.fit_envelope and (args.holes != 'auto' or args.hole_diameter_mm is not None or args.imported_part):
+        parser.error("Envelope fitting requires an unmodified mesh and no import or hole overrides.")
     if not reuse and not args.work_dir:
         parser.error("Supply --work-dir to prepare geometry or build a new part.")
     if not args.prepare_only and not args.output:
@@ -421,6 +493,16 @@ def main():
                 powershell()
             work = args.work_dir.resolve()
             work.mkdir(parents=True, exist_ok=True)
+            if args.fit_envelope:
+                if args.ocp_path:
+                    sys.path.insert(0, str(args.ocp_path.resolve(strict=True)))
+                from plan_envelope import prepare
+                fitted = work / ("fit-"+uuid4().hex)
+                report = prepare(source, fitted, args.fit_envelope, units=args.units)
+                print(f"Measured {report['family']} in {fitted}", flush=True)
+                args.plan = fitted / "plan.json"
+                args.verified_geometry_step = fitted / "result.step"
+                args.verified_geometry_report = fitted / "result.json"
             step, report = mesh_stage(args, source, work, identity)
             if args.prepare_only:
                 print(json.dumps({"step": str(step), "geometry_report": str(step.with_suffix(".json")),
@@ -433,12 +515,16 @@ def main():
                       "hole_status": report["hole_status"], "sha256": hash_file(candidate),
                       "geometry_step_sha256": report.get('step_sha256'),
                       "plan_sha256": hash_file(job/'plan.json')}
+            if (job / "native-export.json").is_file():
+                record["native_export_sha256"] = hash_file(job / "native-export.json")
             receipt = save_receipt(job, record)
         publish_part(candidate, output, record["sha256"], source, identity["source_sha256"])
         print(json.dumps({"output": str(output), "route": record.get("route"),
                           "work_dir": str(receipt.parent), "input_units": args.units,
                           "hole_status": record.get("hole_status"), "sha256": record["sha256"],
                           "dimension_counts": record["dimension_density_review"]["counts"],
+                          "native_export_report": str(receipt.parent / "native-export.json")
+                          if record.get("native_export_sha256") else None,
                           "verified_result": str(receipt), "reused": bool(reuse)},
                          ensure_ascii=False, indent=2))
     except (OSError, ImportError, ValueError, RuntimeError) as error:

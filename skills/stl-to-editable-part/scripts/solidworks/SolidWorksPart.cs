@@ -19,6 +19,8 @@ public static class SolidWorksPart {
         public double radius_mm { get; set; }
         public double length_mm { get; set; }
         public double floor_mm { get; set; }
+        public double thickness_mm { get; set; }
+        public double[] corner_radii_mm { get; set; }
         public double[][][] sections { get; set; }
         public string name { get; set; }
         public int axis { get; set; }
@@ -48,10 +50,42 @@ public static class SolidWorksPart {
         }
     }
     static object[] ArrayOf(object source) { return (source as object[]) ?? new object[0]; }
+    [DllImport("ole32.dll", PreserveSig=false)]
+    static extern void GetRunningObjectTable(int reserved, out System.Runtime.InteropServices.ComTypes.IRunningObjectTable table);
+    [DllImport("ole32.dll", PreserveSig=false)]
+    static extern void CreateBindCtx(int reserved, out System.Runtime.InteropServices.ComTypes.IBindCtx context);
+    static ISldWorks AttachEmptyInstance(string selector) {
+        int pid;
+        if(!Int32.TryParse(selector,out pid) || pid<=0) throw new ArgumentException("Invalid STL_TO_PART_SW_PID");
+        System.Runtime.InteropServices.ComTypes.IRunningObjectTable table;
+        System.Runtime.InteropServices.ComTypes.IBindCtx ctx;
+        System.Runtime.InteropServices.ComTypes.IEnumMoniker items;
+        GetRunningObjectTable(0,out table);
+        CreateBindCtx(0,out ctx);
+        table.EnumRunning(out items);
+        var entry=new System.Runtime.InteropServices.ComTypes.IMoniker[1];
+        while(items.Next(1,entry,IntPtr.Zero)==0) {
+            string name;
+            try { entry[0].GetDisplayName(ctx,null,out name); }
+            catch(COMException) { continue; }
+            if(name!="SolidWorks_PID_"+pid) continue;
+            object obj;
+            table.GetObject(entry[0],out obj);
+            var app=(ISldWorks)obj;
+            if(app.GetProcessID()!=pid || app.GetDocumentCount()!=0 || app.CommandInProgress)
+                throw new InvalidOperationException("Requested SolidWorks instance must be idle with no open documents");
+            return app;
+        }
+        throw new InvalidOperationException("Requested SolidWorks PID is unavailable. No fallback was attempted.");
+    }
     static ISldWorks Connect() {
         ISldWorks app;
-        try { app = (ISldWorks)Marshal.GetActiveObject("SldWorks.Application"); }
-        catch (COMException) { app = (ISldWorks)Activator.CreateInstance(Type.GetTypeFromProgID("SldWorks.Application")); }
+        string selector=System.Environment.GetEnvironmentVariable("STL_TO_PART_SW_PID");
+        if(!String.IsNullOrEmpty(selector)) app=AttachEmptyInstance(selector);
+        else {
+            try { app = (ISldWorks)Marshal.GetActiveObject("SldWorks.Application"); }
+            catch (COMException) { app = (ISldWorks)Activator.CreateInstance(Type.GetTypeFromProgID("SldWorks.Application")); }
+        }
         Log("SOLIDWORKS " + app.RevisionNumber() + " PID " + app.GetProcessID() + " documents " + app.GetDocumentCount());
         return app;
     }
@@ -248,6 +282,128 @@ public static class SolidWorksPart {
         result.Name=name;
         Log("Created "+result.Name+" type="+result.GetTypeName2());
         OneSolid(m);
+    }
+
+    static double[] ShellRadii(PlanFeature f) {
+        return f.corner_radii_mm.Where(r=>r>0).Distinct().ToArray();
+    }
+
+    static void OpenShell(IModelDoc2 m, PlanFeature f) {
+        int axis=f.axis,u=(axis+1)%3,v=(axis+2)%3;
+        var box=OneSolid(m);
+        var b=Bounds(box);
+        double t=f.thickness_mm;
+        var radii=f.corner_radii_mm;
+        if(ArrayOf(box.GetEdges()).Length!=12 || ArrayOf(box.GetFaces()).Length!=6 ||
+           b[axis+3]-b[axis]<=t || b[u+3]-b[u]<=2*t || b[v+3]-b[v]<=2*t ||
+           Enumerable.Range(0,2).Any(i=>radii[i]+radii[i+2]>=b[u+3]-b[u] ||
+                                      radii[2*i]+radii[2*i+1]>=b[v+3]-b[v]))
+            throw new InvalidOperationException("No clearance for the requested shell or rounds");
+        int group=0;
+        foreach(double radius in ShellRadii(f)) {
+            // Reacquire edges after each radius group changes the topology.
+            var edges=ArrayOf(OneSolid(m).GetEdges()).Cast<IEdge>().ToArray();
+            m.ClearSelection2(true);
+            int count=0;
+            for(int i=0;i<4;i++) {
+                if(radii[i]!=radius) continue;
+                double x=b[u+3*(i/2)],y=b[v+3*(i%2)];
+                var edge=edges.SingleOrDefault(e=>{
+                    if(!((ICurve)e.GetCurve()).IsLine()) return false;
+                    var a=(double[])((IVertex)e.GetStartVertex()).GetPoint();
+                    var z=(double[])((IVertex)e.GetEndVertex()).GetPoint();
+                    return new[]{a,z}.All(p=>Math.Abs(p[u]*1000-x)<1e-5 && Math.Abs(p[v]*1000-y)<1e-5) &&
+                        Math.Abs(Math.Abs(a[axis]-z[axis])*1000-(b[axis+3]-b[axis]))<1e-5;
+                });
+                if(edge==null || !((IEntity)edge).Select4(true,null))
+                    throw new InvalidOperationException("Could not select the requested upright corner");
+                count++;
+            }
+            if(((ISelectionMgr)m.SelectionManager).GetSelectedObjectCount2(-1)!=count)
+                throw new InvalidOperationException("Unexpected upright selection count");
+            Log("Vertical fillet R="+Number(radius)+" selected="+count);
+            var round=m.FeatureManager.FeatureFillet(195,radius/1000,0,0,null,null,null) as IFeature;
+            CheckNewFeature(m,round,f.name+"_Round"+(++group));
+        }
+        m.ClearSelection2(true);
+        double mouth=b[axis+(f.direction>0 ? 3 : 0)];
+        var opening=ArrayOf(OneSolid(m).GetFaces()).Cast<IFace2>().SingleOrDefault(face=>{
+            var surface=(ISurface)face.GetSurface();
+            if(!surface.IsPlane()) return false;
+            var p=(double[])surface.PlaneParams;
+            return Math.Abs(p[axis])>1-1e-9 && Math.Abs(p[axis+3]*1000-mouth)<1e-5;
+        });
+        if(opening==null || !((IEntity)opening).Select4(false,null))
+            throw new InvalidOperationException("Could not select the shell opening");
+        m.InsertFeatureShell(t/1000,false);
+        var shell=(IFeature)m.FeatureByPositionReverse(0);
+        if(shell==null || shell.GetTypeName2()!="Shell")
+            throw new InvalidOperationException("Expected a native Shell feature");
+        CheckNewFeature(m,shell,f.name);
+        CheckShell(m,f,b,radii,t);
+    }
+
+    static void CheckShell(IModelDoc2 m,PlanFeature f,double[] b,double[] radii,double thickness) {
+        var body=OneSolid(m);
+        int axis=f.axis,u=(axis+1)%3,v=(axis+2)%3;
+        if(Bounds(body).Zip(b,(a,z)=>Math.Abs(a-z)).Max()>1e-5)
+            throw new InvalidOperationException("Shell driver changed outside dimensions");
+        var planes=new List<double>[3];
+        for(int j=0;j<3;j++) {
+            planes[j]=new List<double>{b[j],b[j+3]};
+            if(j!=axis || f.direction>0) planes[j].Add(b[j]+thickness);
+            if(j!=axis || f.direction<0) planes[j].Add(b[j+3]-thickness);
+        }
+        var arcs=new List<double[]>();
+        for(int i=0;i<4;i++) {
+            double r=radii[i];
+            if(r==0) continue;
+            double x=b[u+3*(i/2)]+(i<2?r:-r), y=b[v+3*(i%2)]+(i%2==0?r:-r);
+            arcs.Add(P(x,y,r));
+            arcs.Add(P(x,y,r-thickness));
+        }
+        foreach(IFace2 face in ArrayOf(body.GetFaces())) {
+            var s=(ISurface)face.GetSurface();
+            if(s.IsPlane()) {
+                var p=(double[])s.PlaneParams;
+                int j=Array.FindIndex(p,0,3,x=>Math.Abs(x)>1-1e-9);
+                int k=j<0 ? -1 : planes[j].FindIndex(d=>Math.Abs(p[3+j]*1000-d)<1e-5);
+                if(k<0) throw new InvalidOperationException("Incorrect shell side or floor position");
+                planes[j].RemoveAt(k);
+            } else if(s.IsCylinder()) {
+                var p=(double[])s.CylinderParams;
+                int k=arcs.FindIndex(q=>Math.Abs(q[0]-p[u]*1000)<1e-5 && Math.Abs(q[1]-p[v]*1000)<1e-5 &&
+                    Math.Abs(q[2]-p[6]*1000)<1e-5 && Math.Abs(p[3+axis])>1-1e-9);
+                if(k<0) throw new InvalidOperationException("Incorrect shell radius or center");
+                arcs.RemoveAt(k);
+            } else throw new InvalidOperationException("Unexpected shell surface");
+        }
+        if(planes.Any(list=>list.Count!=0) || arcs.Count!=0)
+            throw new InvalidOperationException("Shell faces missing");
+        Log("Checked shell sides=4 bottom=1 thickness_mm="+Number(thickness)+" radii_mm="+String.Join(",",radii.Select(Number)));
+    }
+
+    static void VerifyShellDrivers(IModelDoc2 m,PlanFeature f,bool edit,double factor,double tolerance) {
+        var bounds=Bounds(OneSolid(m));
+        CheckShell(m,f,bounds,f.corner_radii_mm,f.thickness_mm);
+        var groups=ShellRadii(f);
+        for(int i=0;i<=groups.Length;i++) {
+            bool wall=i==0;
+            string label=wall ? f.name : f.name+"_Round"+i;
+            var owner=Tree(m).First(x=>x.Name==label);
+            if(owner.GetTypeName2()!=(wall?"Shell":"Fillet") || owner.IsSuppressed() || owner.GetErrorCode()!=0)
+                throw new InvalidOperationException("Missing shell driver feature "+label);
+            double requested=wall ? f.thickness_mm : groups[i-1];
+            var driver=Dimensions(owner).SingleOrDefault(d=>IsDriving(d) &&
+                Math.Abs(((IDimension)d.GetDimension2(0)).SystemValue*1000-requested)<1e-5);
+            if(driver==null) throw new InvalidOperationException("Missing driving dimension on "+label);
+            if(!edit) continue;
+            if(!TryDimension(m,driver,factor,tolerance,value=>{
+                var radii=f.corner_radii_mm.Select(r=>!wall && r==requested ? value*1000 : r).ToArray();
+                CheckShell(m,f,bounds,radii,wall ? value*1000 : f.thickness_mm);
+            })) throw new InvalidOperationException("Failed to verify shell parameter "+label);
+            CheckShell(m,f,bounds,f.corner_radii_mm,f.thickness_mm);
+        }
     }
 
     static void BoxFillet(IModelDoc2 m, PlanFeature f) {
@@ -548,6 +704,15 @@ public static class SolidWorksPart {
         foreach(var feature in plan.features) {
             if(String.IsNullOrWhiteSpace(feature.name) || !names.Add(feature.name))
                 throw new ArgumentException("Use unique, non-empty feature names");
+            if(feature.kind=="open_shell") {
+                if(!feature.cut || plan.features.Length!=2 || feature!=plan.features[1] ||
+                   feature.axis<0 || feature.axis>2 || (feature.direction!=1 && feature.direction!=-1) ||
+                   !IsFinite(feature.thickness_mm) || feature.thickness_mm<=0 ||
+                   feature.corner_radii_mm==null || feature.corner_radii_mm.Length!=4 ||
+                   feature.corner_radii_mm.Any(r=>!IsFinite(r) || (r!=0 && r<=feature.thickness_mm)))
+                    throw new ArgumentException("Invalid constant thickness shell");
+                continue;
+            }
             if(feature.kind=="box_fillet") {
                 if(feature.cut || plan.features.Length!=2 || feature!=plan.features[1] ||
                    !IsFinite(feature.radius_mm) || feature.radius_mm<=0)
@@ -616,6 +781,7 @@ public static class SolidWorksPart {
             var math=(IMathUtility)app.GetMathUtility();
             foreach(var feature in plan.features) {
                 if(feature.kind=="oblique_cut") ObliqueCut(model,math,feature);
+                else if(feature.kind=="open_shell") OpenShell(model,feature);
                 else if(feature.kind=="box_fillet") BoxFillet(model,feature);
                 else if(feature.kind=="spline_loft") SplineLoft(model,math,feature);
                 else BuildExtrusion(model,math,feature.name,feature.axis,feature.low,feature.high,feature.cut,feature.polygons,feature.circles,
@@ -634,6 +800,10 @@ public static class SolidWorksPart {
     static void VerifySpecialFeatures(IModelDoc2 m,Plan plan,bool testRadius,double factor,double tolerance) {
         if(plan==null) return;
         foreach(var f in plan.features.Where(x=>!String.IsNullOrEmpty(x.kind))) {
+            if(f.kind=="open_shell") {
+                VerifyShellDrivers(m,f,testRadius,factor,tolerance);
+                continue;
+            }
             string expected=f.kind=="oblique_cut"?"ICE":f.kind=="spline_loft"?"Blend":"Fillet";
             var actual=Tree(m).FirstOrDefault(x=>x.Name==f.name);
             if(actual==null || actual.GetTypeName2()!=expected || actual.IsSuppressed() || actual.GetErrorCode()!=0)
@@ -795,7 +965,8 @@ public static class SolidWorksPart {
         return residual;
     }
 
-    static bool TryDimension(IModelDoc2 model, IDisplayDimension display, double factor, double volumeTolerance) {
+    static bool TryDimension(IModelDoc2 model, IDisplayDimension display, double factor, double volumeTolerance,
+                             System.Action<double> checkEdited=null) {
         string name=display.GetNameForSelection();
         var dimension=(IDimension)display.GetDimension2(0);
         double oldValue=((double[])dimension.GetSystemValue3(1,null))[0];
@@ -811,6 +982,7 @@ public static class SolidWorksPart {
             if(!IsFinite(actual) || Math.Abs(actual-requested)>valueTolerance) return false;
             var changed=OneSolid(model);
             CheckSketches(model);
+            if(checkEdited!=null) checkEdited(actual);
             // Moving a hole changes the shape while leaving the total volume unchanged.
             double delta=DifferenceVolume(original,changed)+DifferenceVolume(changed,original);
             if(delta<=1e-6) return false;
@@ -860,17 +1032,21 @@ public static class SolidWorksPart {
     }
 
     static void Preview(ISldWorks app, IModelDoc2 model, string path) {
-        bool wasVisible=app.Visible;
-        try {
-            app.Visible=true;
-            Activate(app,model);
-            model.ClearSelection2(true);
-            model.ShowNamedView2("",7);
-            model.ViewZoomtofit2();
-            model.GraphicsRedraw2();
-            if(!model.SaveBMP(path,1100,800) || !File.Exists(path))
-                throw new IOException("Could not save validation preview");
-        } finally { app.Visible=wasVisible; }
+        Activate(app,model);
+        // In small hidden windows the default view can put most of the part
+        // outside SaveBMP's frame. Resize only the task document.
+        var view=(IModelView)model.ActiveView;
+        if(!app.Visible && view!=null) {
+            view.FrameState=0;
+            view.FrameWidth=1620;
+            view.FrameHeight=1040;
+        }
+        model.ClearSelection2(true);
+        model.ShowNamedView2("",7);
+        model.ViewZoomtofit2();
+        model.GraphicsRedraw2();
+        if(!model.SaveBMP(path,1600,1000) || !File.Exists(path))
+            throw new IOException("Could not save validation preview");
     }
 
     static void Activate(ISldWorks app,IModelDoc2 model) {
@@ -910,6 +1086,19 @@ public static class SolidWorksPart {
             throw new InvalidOperationException("Source did not open as a valid SolidWorks part");
         }
         return model;
+    }
+
+    static void ExportSpecialStep(IModelDoc2 model,Plan plan,string source) {
+        if(plan==null || !plan.features.Any(f=>!String.IsNullOrEmpty(f.kind))) return;
+        string step=Path.Combine(Path.GetDirectoryName(source),"native-export.step");
+        if(File.Exists(step)) throw new IOException("Native STEP already exists");
+        model.ClearSelection2(true);
+        int errors=0,warnings=0;
+        bool saved=model.Extension.SaveAs(step,0,3,null,ref errors,ref warnings);
+        Log("Native STEP errors="+errors+" warnings="+warnings);
+        if(!saved || errors!=0 || !File.Exists(step) || new FileInfo(step).Length==0)
+            throw new IOException("Could not export reopened native solid");
+        Log("native_export=native-export.step");
     }
 
     public static void Run(string mode,string source,string destination,string baseline,string template,
@@ -955,6 +1144,7 @@ public static class SolidWorksPart {
                     try { CompareBodies(model,reference,volumeTolerance,boundsTolerance); }
                     finally { CloseTaskDocument(app,reference); }
                     Activate(app,model);
+                    ExportSpecialStep(model,plan,source);
                     VerifySpecialFeatures(model,plan,true,editFactor,volumeTolerance);
                     TestDimension(model,String.IsNullOrWhiteSpace(editDimension) ? "__auto__" : editDimension,editFactor,volumeTolerance);
                     VerifySpecialFeatures(model,plan,false,editFactor,volumeTolerance);
