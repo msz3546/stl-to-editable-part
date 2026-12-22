@@ -1,6 +1,6 @@
 """Generate checked native extrusion plans for axis-aligned boxes and round bores.
 
-Only a verified CSG report is accepted. Unsupported axes, conical features and
+Only a verified CSG report is accepted. Unsupported profiles, conical features and
 undercuts refuse a ready plan instead of emitting an incomplete editable model.
 """
 from pathlib import Path
@@ -48,10 +48,31 @@ def make_plan(graph, baseline, difference_tolerance=1e-4):
     body = BRepPrimAPI_MakeBox(gp_Pnt(*bounds[:, 0]), gp_Pnt(*bounds[:, 1])).Shape()
     ordered = sorted(graph['void_features'], key=lambda h: -h['radius'])
     for index, h in enumerate(ordered):
-        direction = np.asarray(h['axis_direction'])
+        direction = np.asarray(h['axis_direction'], dtype=float)
+        if direction.shape != (3,) or abs(np.linalg.norm(direction)-1) > 1e-8 or not np.isfinite(direction).all():
+            raise ValueError('Expected a finite unit hole axis')
         axis = int(np.argmax(abs(direction)))
         if abs(direction[axis]) < 1-1e-8 or np.linalg.norm(np.delete(direction, axis)) > 1e-7:
-            raise ValueError('Oblique native sketch planes need a separately validated route')
+            ends = h['open_ends']
+            if not any(ends):
+                raise ValueError('Oblique segment must have an exterior opening')
+            # Start beyond the entire blank, so the elliptical rim is cut by
+            # the existing solid. The closed end stays on the measured plane.
+            travel = direction if ends[0] else -direction
+            origin = np.asarray(h['axis_point_mm'], dtype=float)
+            center = bounds.mean(axis=1)
+            span = float(np.linalg.norm(bounds[:, 1]-bounds[:, 0]))
+            start = origin + travel*(float((center-origin) @ travel)-span)
+            stop = np.asarray(h['end_mm'] if ends[0] else h['start_mm'])
+            length = 2*span if all(ends) else float((stop-start) @ travel)
+            if not np.isfinite(start).all() or not math.isfinite(length) or length <= 0 or not 0 < h['radius'] < span:
+                raise ValueError('Invalid oblique cut parameters')
+            features.append({'name': 'Oblique_'+str(index+1), 'kind': 'oblique_cut', 'cut': True,
+                'start_mm': start.tolist(), 'normal': travel.tolist(), 'radius_mm': h['radius'],
+                'length_mm': length, 'end_condition': 'through_all' if all(ends) else 'blind'})
+            tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*start), gp_Dir(*travel)), h['radius'], length).Shape()
+            body = BRepAlgoAPI_Cut(body, tool).Shape()
+            continue
         points = np.asarray([h['start_mm'], h['end_mm']])
         low, high = float(min(points[:, axis])), float(max(points[:, axis]))
         line = np.asarray(h['axis_point_mm']).copy()
@@ -104,11 +125,11 @@ def make_plan(graph, baseline, difference_tolerance=1e-4):
             raise ValueError('Native plan would change source geometry (undercut/unsupported dependency)')
         differences.append(value)
     return {'features': features, 'source_sha256': graph['source_sha256'],
-        'analysis_sha256': graph['analysis_sha256'], 'plan_route': 'box with exterior-face-based round cuts'}, {
+        'analysis_sha256': graph['analysis_sha256'], 'plan_route': 'box with principal or angled round cuts'}, {
         'ocp_simulation_difference_mm3': differences, 'difference_tolerance_mm3': difference_tolerance,
         'native_sw_validation': 'required; OCP simulation is not SW execution',
         'verification_boolean_fuzzy_mm': 1e-6,
-        'feature_count': len(features), 'driving_intent': 'face-attached blind cuts and through-all cuts'}
+        'feature_count': len(features), 'driving_intent': 'face-attached principal cuts or angled datum cuts'}
 
 
 def main():
@@ -140,6 +161,7 @@ def main():
         with args.evidence_out.open('x', encoding='utf-8') as stream:
             json.dump({'ready': False, 'reason': str(error)}, stream, indent=2)
         raise
+    plan['baseline_sha256'] = report['step_sha256']
     with args.plan_out.open('x', encoding='utf-8') as stream:
         json.dump(plan, stream, ensure_ascii=False, indent=2, allow_nan=False)
     with args.evidence_out.open('x', encoding='utf-8') as stream:

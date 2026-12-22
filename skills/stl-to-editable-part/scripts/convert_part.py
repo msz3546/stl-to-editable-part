@@ -205,11 +205,33 @@ def stage_part(path, job, name):
     return staged
 
 
+def check_plan_source(plan, report):
+    if not isinstance(plan, dict) or not isinstance(plan.get("features"), list):
+        raise ValueError("Expected a feature plan")
+    if "source_sha256" in plan and plan["source_sha256"] != report["mesh"]["source_sha256"]:
+        raise ValueError("Plan was inferred from a different source")
+    if "baseline_sha256" in plan and plan["baseline_sha256"] != report.get("step_sha256"):
+        raise ValueError("Plan and STEP baseline do not match")
+    if "analysis_sha256" in plan and plan["analysis_sha256"] != report.get("surface_analysis", {}).get("analysis_sha256"):
+        raise ValueError("Plan was inferred from a different region analysis")
+    if any(isinstance(f, dict) and f.get("kind") for f in plan["features"]):
+        if (not plan.get("source_sha256") or not plan.get("baseline_sha256")
+                or report.get("delivery_gate", {}).get("mode") != "smooth"):
+            raise ValueError("Special features need a source-bound smooth baseline")
+        if (any(f.get("kind") == "oblique_cut" for f in plan["features"] if isinstance(f, dict))
+                and not plan.get("analysis_sha256")):
+            raise ValueError("Oblique cuts need a matching region analysis")
+        check_smooth_samples(report)
+
+
 def build_part(args, source, work, step, report):
     job = work / f"native-{uuid4().hex}"
     job.mkdir()
     print(f"Native working directory: {job}", flush=True)
     baseline = job / "baseline.SLDPRT"
+    staged_plan = job / 'plan.json'
+    shutil.copyfile(args.plan.resolve(strict=True), staged_plan)
+    check_plan_source(read_json(staged_plan), report)
     if args.imported_part:
         seed = stage_part(args.imported_part, job, "imported")
     else:
@@ -229,8 +251,6 @@ def build_part(args, source, work, step, report):
     verify_import(audit, report, args.bounds_tolerance_mm, args.volume_tolerance_mm3)
 
     defined = job / "editable.SLDPRT"
-    staged_plan = job / 'plan.json'
-    shutil.copyfile(args.plan.resolve(strict=True), staged_plan)
     validate = {
         "Baseline": baseline,
         "VolumeToleranceMm3": args.volume_tolerance_mm3, "BoundsToleranceMm": args.bounds_tolerance_mm,

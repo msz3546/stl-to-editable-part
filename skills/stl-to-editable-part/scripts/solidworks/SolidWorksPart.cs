@@ -13,6 +13,13 @@ public static class SolidWorksPart {
         public PlanFeature[] features { get; set; }
     }
     public class PlanFeature {
+        public string kind { get; set; }
+        public double[] normal { get; set; }
+        public double[] start_mm { get; set; }
+        public double radius_mm { get; set; }
+        public double length_mm { get; set; }
+        public double floor_mm { get; set; }
+        public double[][][] sections { get; set; }
         public string name { get; set; }
         public int axis { get; set; }
         public double low { get; set; }
@@ -83,8 +90,9 @@ public static class SolidWorksPart {
                     if(!displays.Add(d)) throw new InvalidOperationException("Cyclic dimension inventory");
                     string name=d.GetNameForSelection();
                     if(String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("Missing dimension identity");
-                    if(!own.Add(name)) continue;
                     all.Add(name);
+                    if(isSketch && !BelongsToSketch(name,f.Name)) continue;
+                    if(!own.Add(name)) continue;
                     if(detailed && isSketch && d.GetDimension2(0).DrivenState==(int)swDimensionDrivenState_e.swDimensionDriving)
                         drivingNames.Add(name);
                 }
@@ -179,6 +187,246 @@ public static class SolidWorksPart {
             axis==1 ? new[]{"上视基准面","Top Plane"} : new[]{"前视基准面","Front Plane"};
         return Tree(model).First(f=>f.GetTypeName2()=="RefPlane" && names.Contains(f.Name));
     }
+    static void DefineRemainingSplinePoints(IModelDoc2 model, ISketch sketch, string origin) {
+        var points=ArrayOf(sketch.GetSketchPoints2()).Cast<ISketchPoint>().Where(p=>p.Status==2).ToArray();
+        // Only one cubic (four poles) and two floor corners per section.
+        // Never expand STL vertices into hundreds of coordinate dimensions.
+        if(points.Length>6) throw new InvalidOperationException("Unexpected spline degrees of freedom");
+        foreach(var p in points) {
+            foreach(bool x in new[]{true,false}) {
+                if(p.Status!=2) break;
+                model.ClearSelection2(true);
+                if(!new[]{"Point1","点1"}.Any(n=>model.Extension.SelectByID2(n+"@"+origin,"EXTSKETCHPOINT",0,0,0,false,0,null,0))
+                   || !p.Select4(true,null)) throw new InvalidOperationException("Spline point selection failed");
+                if(Math.Abs(x?p.X:p.Y)<1e-10) {
+                    model.SketchAddConstraints(x?"sgVERTICALPOINTS2D":"sgHORIZONTALPOINTS2D");
+                    continue;
+                }
+                var dim=x ? model.AddHorizontalDimension2(p.X/2+.003,p.Y/2+.003,0)
+                          : model.AddVerticalDimension2(p.X/2+.003,p.Y/2+.003,0);
+                if(dim==null) throw new InvalidOperationException("Failed to dimension spline control point");
+            }
+        }
+        model.ClearSelection2(true);
+    }
+
+    static IFeature FinishProfile(IModelDoc2 model, ISketch sketch, string name, int mask, bool spline=false) {
+        model.ClearSelection2(true);
+        string origin=Tree(model).First(f=>f.GetTypeName2()=="OriginProfileFeature").Name;
+        if(!new[]{"Point1","点1"}.Any(p=>model.Extension.SelectByID2(p+"@"+origin,"EXTSKETCHPOINT",0,0,0,false,6,null,0)))
+            throw new InvalidOperationException("Missing origin for "+name);
+        var empty=new DispatchWrapper(null);
+        model.SketchManager.FullyDefineSketch(true,mask!=0,mask,true,1,empty,1,empty,1,1);
+        int state=sketch.GetConstrainedStatus();
+        if(spline && state==2) {
+            DefineRemainingSplinePoints(model,sketch,origin);
+            state=sketch.GetConstrainedStatus();
+        }
+        if(state!=3) throw new InvalidOperationException("Incomplete profile "+name+" state="+state);
+        var profile=(IFeature)sketch;
+        model.ClearSelection2(true);
+        model.SketchManager.InsertSketch(true);
+        profile.Name=name;
+        return profile;
+    }
+
+    static double Dot(double[] a, double[] b) {
+        return a.Zip(b,(x,y)=>x*y).Sum();
+    }
+
+    static ISketch BeginProfile(IModelDoc2 m, IFeature plane) {
+        m.ClearSelection2(true);
+        if(!plane.Select2(false,0)) throw new InvalidOperationException("Datum selection failed");
+        m.SketchManager.InsertSketch(true);
+        var sketch=m.SketchManager.ActiveSketch as ISketch;
+        if(sketch==null) throw new InvalidOperationException("Cannot open profile");
+        return sketch;
+    }
+
+    static void CheckNewFeature(IModelDoc2 m, IFeature result, string name) {
+        if(result==null || result.GetErrorCode()!=0) throw new InvalidOperationException("Feature failed: "+name);
+        result.Name=name;
+        Log("Created "+result.Name+" type="+result.GetTypeName2());
+        OneSolid(m);
+    }
+
+    static void BoxFillet(IModelDoc2 m, PlanFeature f) {
+        var body=OneSolid(m);
+        var edges=ArrayOf(body.GetEdges()).Cast<IEdge>().ToArray();
+        var faces=ArrayOf(body.GetFaces()).Cast<IFace2>().ToArray();
+        var bounds=Bounds(body);
+        if(edges.Length!=12 || faces.Length!=6 || !faces.All(x=>((ISurface)x.GetSurface()).IsPlane()))
+            throw new InvalidOperationException("A rectangular blank is required");
+        var counts=new int[3];
+        foreach(var edge in edges) {
+            var a=(double[])((IVertex)edge.GetStartVertex()).GetPoint();
+            var b=(double[])((IVertex)edge.GetEndVertex()).GetPoint();
+            int changed=0;
+            for(int i=0;i<3;i++) {
+                double span=bounds[i+3]-bounds[i];
+                if(span<=2*f.radius_mm || new[]{a[i],b[i]}.Any(x=>
+                    Math.Min(Math.Abs(x*1000-bounds[i]),Math.Abs(x*1000-bounds[i+3]))>1e-5))
+                    throw new InvalidOperationException("Fillet edge is outside the measured blank");
+                if(Math.Abs(a[i]-b[i])>1e-9) { changed++; counts[i]++; }
+            }
+            if(changed!=1 || !((ICurve)edge.GetCurve()).IsLine())
+                throw new InvalidOperationException("Expected axis-aligned straight edges");
+        }
+        if(counts.Any(x=>x!=4)) throw new InvalidOperationException("Incomplete edge set");
+        m.ClearSelection2(true);
+        foreach(var edge in edges)
+            if(!((IEntity)edge).Select4(true,null)) throw new InvalidOperationException("Round selection failed");
+        if(((ISelectionMgr)m.SelectionManager).GetSelectedObjectCount2(-1)!=12)
+            throw new InvalidOperationException("Missing selected edges");
+        var fillet=m.FeatureManager.FeatureFillet(195,f.radius_mm/1000,0,0,null,null,null) as IFeature;
+        CheckNewFeature(m,fillet,f.name);
+        CheckRound(m,f.radius_mm);
+    }
+
+    static void CheckRound(IModelDoc2 m, double radius) {
+        int cylinders=0, balls=0;
+        foreach(IFace2 face in ArrayOf(OneSolid(m).GetFaces())) {
+            var s=(ISurface)face.GetSurface();
+            double r;
+            if(s.IsCylinder()) { r=((double[])s.CylinderParams)[6]; cylinders++; }
+            else if(s.IsSphere()) { r=((double[])s.SphereParams)[3]; balls++; }
+            else if(s.IsPlane()) continue;
+            else throw new InvalidOperationException("Unexpected transition surface");
+            if(!IsFinite(r) || Math.Abs(r*1000-radius)>1e-5) throw new InvalidOperationException("Wrong round radius");
+        }
+        Log("round cylinders="+cylinders+" spherical corners="+balls+" R="+Number(radius));
+        if(cylinders!=12 || balls!=8) throw new InvalidOperationException("Incomplete rounded corners");
+    }
+
+    static IFeature CubicSection(IModelDoc2 m, IMathUtility math, double[][] controls, double floor, string name) {
+        double z=controls[0][2];
+        var plane=Plane(m,2);
+        if(Math.Abs(z)>1e-8) {
+            m.ClearSelection2(true);
+            if(!plane.Select2(false,0) ||
+               m.FeatureManager.InsertRefPlane(8+(z<0?256:0),Math.Abs(z)/1000,0,0,0,0)==null)
+                throw new InvalidOperationException("Section datum failed");
+            plane=(IFeature)m.FeatureByPositionReverse(0);
+            plane.Name=name+"_Plane";
+        }
+        var sk=BeginProfile(m,plane);
+        var p=controls.Select(q=>Local(math,sk,q)).ToArray();
+        if(p.Any(q=>Math.Abs(q[2])>1e-8)) throw new InvalidOperationException("Wrong section plane");
+        var loop=new[]{p[3],Local(math,sk,P(controls[3][0],floor,z)),Local(math,sk,P(controls[0][0],floor,z)),p[0]};
+        m.SketchManager.AddToDB=true;
+        try {
+            var data=(ISplineParamData)m.SketchManager.CreateSplineParamData();
+            data.Dimension=3; data.Order=4; data.Periodic=0; data.ControlPointsCount=4;
+            if(!data.SetControlPoints(p.SelectMany(q=>P(q[0],q[1],0)).ToArray()) ||
+               !data.SetKnotPoints(new double[]{0,0,0,0,1,1,1,1}) ||
+               ArrayOf(m.SketchManager.CreateSplinesByEqnParams2((SplineParamData)data)).Length!=1)
+                throw new InvalidOperationException("Cubic section failed");
+            for(int i=0;i<3;i++)
+                if(m.SketchManager.CreateLine(loop[i][0],loop[i][1],0,loop[i+1][0],loop[i+1][1],0)==null)
+                    throw new InvalidOperationException("Section flank failed");
+        } finally { m.SketchManager.AddToDB=false; }
+        var points=ArrayOf(sk.GetSketchPoints2()).Cast<ISketchPoint>().ToArray();
+        foreach(var corner in loop) {
+            var match=points.Where(q=>Math.Abs(q.X-corner[0])<1e-9 && Math.Abs(q.Y-corner[1])<1e-9).ToArray();
+            if(match.Length==1) continue;
+            m.ClearSelection2(true);
+            if(match.Length!=2 || !match[0].Select4(false,null) || !match[1].Select4(true,null))
+                throw new InvalidOperationException("Ambiguous spline endpoint");
+            m.SketchAddConstraints("sgMERGEPOINTS");
+        }
+        foreach(ISketchSegment segment in ArrayOf(sk.GetSketchSegments())) {
+            if(segment.GetType()!=0) continue;
+            var line=(ISketchLine)segment;
+            var a=(ISketchPoint)line.GetStartPoint2();
+            var b=(ISketchPoint)line.GetEndPoint2();
+            m.ClearSelection2(true);
+            if(!segment.Select4(false,null)) throw new InvalidOperationException("Cannot constrain flank");
+            m.SketchAddConstraints(Math.Abs(a.Y-b.Y)<1e-10?"sgHORIZONTAL":"sgVERTICAL");
+        }
+        var atOrigin=ArrayOf(sk.GetSketchPoints2()).Cast<ISketchPoint>()
+            .SingleOrDefault(q=>Math.Abs(q.X)<1e-10 && Math.Abs(q.Y)<1e-10);
+        if(atOrigin!=null && atOrigin.Status==2) {
+            string origin=Tree(m).First(f=>f.GetTypeName2()=="OriginProfileFeature").Name;
+            m.ClearSelection2(true);
+            if(!new[]{"Point1","点1"}.Any(n=>m.Extension.SelectByID2(n+"@"+origin,"EXTSKETCHPOINT",0,0,0,false,0,null,0))
+               || !atOrigin.Select4(true,null)) throw new InvalidOperationException("Cannot locate section origin");
+            m.SketchAddConstraints("sgCOINCIDENT");
+        }
+        return FinishProfile(m,sk,name,0,true);
+    }
+
+    static void HideConstruction(IModelDoc2 m, IFeature datum) {
+        m.ClearSelection2(true);
+        if(!datum.Select2(false,0)) throw new InvalidOperationException("Cannot select construction "+datum.Name);
+        if(datum.GetTypeName2()=="RefPlane") m.BlankRefGeom();
+        else m.BlankSketch();
+        m.ClearSelection2(true);
+    }
+
+    static void SplineLoft(IModelDoc2 m, IMathUtility math, PlanFeature f) {
+        var a=CubicSection(m,math,f.sections[0],f.floor_mm,f.name+"_A");
+        var b=CubicSection(m,math,f.sections[1],f.floor_mm,f.name+"_B");
+        m.ClearSelection2(true);
+        if(!a.Select2(false,1) || !b.Select2(true,1)) throw new InvalidOperationException("Section selection failed");
+        var loft=m.FeatureManager.InsertProtrusionBlend2(false,true,false,1,0,0,1,1,true,true,false,0,0,0,true,false,true,0);
+        CheckNewFeature(m,loft,f.name);
+        foreach(var plane in Tree(m).Where(x=>x.GetTypeName2()=="RefPlane" &&
+            (x.Name==f.name+"_A_Plane" || x.Name==f.name+"_B_Plane")).ToArray())
+            HideConstruction(m,plane);
+    }
+
+    static void ObliqueCut(IModelDoc2 m, IMathUtility math, PlanFeature f) {
+        double[] n=f.normal;
+        int axis=Enumerable.Range(0,3).OrderByDescending(i=>Math.Abs(n[i])).First();
+        var basis=Plane(m,axis);
+        var guide=BeginProfile(m,basis);
+        double[] hinge=P(0,0,0);
+        int u=(axis+1)%3, v=(axis+2)%3;
+        hinge[u]=-n[v]; hinge[v]=n[u];
+        double scale=10/Math.Sqrt(Dot(hinge,hinge));
+        double[] end=Local(math,guide,hinge.Select(x=>x*scale).ToArray());
+        ISketchSegment line;
+        m.SketchManager.AddToDB=true;
+        try { line=(ISketchSegment)m.SketchManager.CreateLine(0,0,0,end[0],end[1],0); }
+        finally { m.SketchManager.AddToDB=false; }
+        if(line==null) throw new InvalidOperationException("Hinge creation failed");
+        var hingeSketch=FinishProfile(m,guide,f.name+"_Hinge",1023);
+        m.ClearSelection2(true);
+        var data=((ISelectionMgr)m.SelectionManager).CreateSelectData();
+        data.Mark=1;
+        if(!basis.Select2(false,0) || !line.Select4(true,data))
+            throw new InvalidOperationException("Hinge selection failed");
+        double angle=Math.Acos(Math.Abs(n[axis]));
+        var rp=m.FeatureManager.InsertRefPlane(16,angle,4,0,0,0) as IRefPlane;
+        if(rp==null) throw new InvalidOperationException("Inclined plane creation failed");
+        var datum=(IFeature)m.FeatureByPositionReverse(0);
+        datum.Name=f.name+"_Plane";
+        var transform=(double[])rp.Transform.ArrayData;
+        if(Math.Abs(Dot(n,transform.Skip(6).Take(3).ToArray()))<1-1e-9) {
+            var tilt=(IDimension)Dimensions(datum).Single(IsDriving).GetDimension2(0);
+            if(tilt.SetSystemValue3(Math.PI-angle,1,null)!=0 || !m.ForceRebuild3(false))
+                throw new InvalidOperationException("Could not orient the angled plane");
+        }
+        var sk=BeginProfile(m,datum);
+        double[] normal=Normal(math,sk), local=Local(math,sk,f.start_mm);
+        double align=Dot(normal,n);
+        Log("Oblique normal="+String.Join(",",normal.Select(Number))+" align="+Number(align));
+        if(Math.Abs(align)<1-1e-9) throw new InvalidOperationException("Incorrect oblique datum orientation");
+        m.SketchManager.AddToDB=true;
+        try {
+            if(m.SketchManager.CreateCircleByRadius(local[0],local[1],0,f.radius_mm/1000)==null)
+                throw new InvalidOperationException("Bore profile failed");
+        } finally { m.SketchManager.AddToDB=false; }
+        var profile=FinishProfile(m,sk,f.name+"_Profile",0);
+        if(!profile.Select2(false,0)) throw new InvalidOperationException("Bore selection failed");
+        var cut=m.FeatureManager.FeatureCut4(true,false,align>0,f.end_condition=="through_all"?1:0,0,
+            f.length_mm/1000,0,false,false,false,false,0,0,false,false,false,false,false,true,true,false,false,false,
+            Math.Abs(local[2])>1e-12?3:0,Math.Abs(local[2]),local[2]<0,false);
+        CheckNewFeature(m,cut,f.name);
+        HideConstruction(m,datum);
+        HideConstruction(m,hingeSketch);
+    }
+
     static void BuildExtrusion(IModelDoc2 model, IMathUtility math, string label, int axis,
             double low, double high, bool cut, double[][][] polygons, double[][] circles,
             string fromFace=null, int direction=0, string endCondition=null) {
@@ -292,7 +540,7 @@ public static class SolidWorksPart {
             throw new IOException("SLDPRT save failed");
     }
 
-    static void RebuildFromPlan(ISldWorks app, string source, string destination, string template) {
+    static Plan RebuildFromPlan(ISldWorks app, string source, string destination, string template) {
         var plan=new JavaScriptSerializer().Deserialize<Plan>(File.ReadAllText(source));
         if(plan==null || plan.features==null || plan.features.Length==0 || plan.features.Any(f=>f==null) || plan.features[0].cut)
             throw new ArgumentException("The plan needs at least one feature, starting with a boss extrusion");
@@ -300,6 +548,37 @@ public static class SolidWorksPart {
         foreach(var feature in plan.features) {
             if(String.IsNullOrWhiteSpace(feature.name) || !names.Add(feature.name))
                 throw new ArgumentException("Use unique, non-empty feature names");
+            if(feature.kind=="box_fillet") {
+                if(feature.cut || plan.features.Length!=2 || feature!=plan.features[1] ||
+                   !IsFinite(feature.radius_mm) || feature.radius_mm<=0)
+                    throw new ArgumentException("Invalid box fillet");
+                continue;
+            }
+            if(feature.kind=="spline_loft") {
+                var sections=feature.sections;
+                if(feature.cut || plan.features.Length!=1 || !IsFinite(feature.floor_mm) ||
+                   sections==null || sections.Length!=2 || sections.Any(a=>a==null || a.Length!=4 ||
+                   a.Any(q=>q==null || q.Length!=3 || !q.All(IsFinite) || q[1]<=feature.floor_mm)) ||
+                   sections[1][0][2]<=sections[0][0][2])
+                    throw new ArgumentException("Invalid cubic loft");
+                foreach(var section in sections)
+                    for(int j=0;j<4;j++)
+                        if(section[j][2]!=section[0][2] || section[j][0]!=sections[0][j][0] ||
+                            (j>0 && section[j][0]<=section[j-1][0]))
+                            throw new ArgumentException("Incompatible loft sections");
+                continue;
+            }
+            if(feature.kind=="oblique_cut") {
+                if(!feature.cut || feature.normal==null || feature.start_mm==null ||
+                   feature.normal.Length!=3 || feature.start_mm.Length!=3 ||
+                   !feature.normal.All(IsFinite) || !feature.start_mm.All(IsFinite) ||
+                   Math.Abs(Dot(feature.normal,feature.normal)-1)>1e-8 || feature.normal.Max(x=>Math.Abs(x))>1-1e-12 ||
+                   !IsFinite(feature.radius_mm) || feature.radius_mm<=0 || !IsFinite(feature.length_mm) || feature.length_mm<=0 ||
+                   (feature.end_condition!="blind" && feature.end_condition!="through_all"))
+                    throw new ArgumentException("Invalid oblique bore");
+                continue;
+            }
+            if(!String.IsNullOrEmpty(feature.kind)) throw new ArgumentException("Unsupported native feature kind");
             if(feature.axis<0 || feature.axis>2 || !IsFinite(feature.low) || !IsFinite(feature.high) || feature.high<=feature.low)
                 throw new ArgumentException("A feature must have a valid axis and high > low");
             feature.polygons=feature.polygons ?? new double[0][][];
@@ -335,9 +614,13 @@ public static class SolidWorksPart {
         if(model==null) throw new InvalidOperationException("Could not open the part template");
         try {
             var math=(IMathUtility)app.GetMathUtility();
-            foreach(var feature in plan.features)
-                BuildExtrusion(model,math,feature.name,feature.axis,feature.low,feature.high,feature.cut,feature.polygons,feature.circles,
+            foreach(var feature in plan.features) {
+                if(feature.kind=="oblique_cut") ObliqueCut(model,math,feature);
+                else if(feature.kind=="box_fillet") BoxFillet(model,feature);
+                else if(feature.kind=="spline_loft") SplineLoft(model,math,feature);
+                else BuildExtrusion(model,math,feature.name,feature.axis,feature.low,feature.high,feature.cut,feature.polygons,feature.circles,
                     feature.from_face,feature.direction,feature.end_condition);
+            }
             CheckEditable(model);
             model.ClearSelection2(true);
             model.ShowNamedView2("",7);
@@ -345,6 +628,55 @@ public static class SolidWorksPart {
             Audit(model);
             SavePart(model,destination);
         } finally { CloseTaskDocument(app,model); }
+        return plan;
+    }
+
+    static void VerifySpecialFeatures(IModelDoc2 m,Plan plan,bool testRadius,double factor,double tolerance) {
+        if(plan==null) return;
+        foreach(var f in plan.features.Where(x=>!String.IsNullOrEmpty(x.kind))) {
+            string expected=f.kind=="oblique_cut"?"ICE":f.kind=="spline_loft"?"Blend":"Fillet";
+            var actual=Tree(m).FirstOrDefault(x=>x.Name==f.name);
+            if(actual==null || actual.GetTypeName2()!=expected || actual.IsSuppressed() || actual.GetErrorCode()!=0)
+                throw new InvalidOperationException("Native feature missing or changed after reopen: "+f.name);
+            Log("Reopened "+f.name+" type="+expected);
+            if(f.kind=="box_fillet") {
+                CheckRound(m,f.radius_mm);
+                if(testRadius) {
+                    var radius=Dimensions(actual).FirstOrDefault(d=>IsDriving(d) &&
+                        Math.Abs(((IDimension)d.GetDimension2(0)).SystemValue*1000-f.radius_mm)<1e-5);
+                    if(radius==null || !TryDimension(m,radius,factor,tolerance))
+                        throw new InvalidOperationException("Fillet driver edit failed");
+                    CheckRound(m,f.radius_mm);
+                }
+            } else if(f.kind=="oblique_cut") {
+                var plane=Tree(m).First(x=>x.Name==f.name+"_Plane" && x.GetTypeName2()=="RefPlane");
+                var parentNames=ArrayOf(plane.GetParents()).Cast<IFeature>().Select(x=>x.Name).ToArray();
+                Log("Datum "+plane.Name+" parents="+String.Join(",",parentNames));
+                if(!parentNames.Contains(f.name+"_Hinge") || plane.IsSuppressed() || plane.GetErrorCode()!=0)
+                    throw new InvalidOperationException("Oblique datum lost its sketch reference");
+                var rp=(IRefPlane)plane.GetSpecificFeature2();
+                var n=((double[])rp.Transform.ArrayData).Skip(6).Take(3).ToArray();
+                if(Math.Abs(Dot(n,f.normal))<1-1e-9) throw new InvalidOperationException("Bore axis changed");
+                bool found=false;
+                foreach(IFace2 face in ArrayOf(OneSolid(m).GetFaces())) {
+                    var surface=(ISurface)face.GetSurface();
+                    if(!surface.IsCylinder()) continue;
+                    var p=(double[])surface.CylinderParams;
+                    var delta=Enumerable.Range(0,3).Select(i=>p[i]*1000-f.start_mm[i]).ToArray();
+                    var off=Dot(delta,f.normal);
+                    if(Math.Abs(p[6]*1000-f.radius_mm)<=1e-5 &&
+                       Math.Abs(Dot(p.Skip(3).Take(3).ToArray(),f.normal))>=1-1e-9 &&
+                       Enumerable.Range(0,3).All(i=>Math.Abs(delta[i]-off*f.normal[i])<1e-5)) found=true;
+                }
+                if(!found) throw new InvalidOperationException("No cylinder at the planned oblique axis");
+            } else {
+                foreach(string suffix in new[]{"_A","_B"}) {
+                    var sketch=(ISketch)Sketches(m).Single(x=>x.Name==f.name+suffix).GetSpecificFeature2();
+                    if(ArrayOf(sketch.GetSketchSegments()).Cast<ISketchSegment>().Count(x=>x.GetType()==3)!=1)
+                        throw new InvalidOperationException("Cubic section was not preserved");
+                }
+            }
+        }
     }
 
     static IBody2 OneSolid(IModelDoc2 model) {
@@ -362,9 +694,17 @@ public static class SolidWorksPart {
             .GroupBy(f=>f.Name).Select(group=>group.First()).ToArray();
     }
 
+    // A reference plane's angle can also appear in the child sketch's
+    // display list. It is a model dimension, not a driver of the profile.
+    static bool BelongsToSketch(string id,string sketch) {
+        return !String.IsNullOrWhiteSpace(id) && (!id.Contains("@") ||
+            String.Equals(id.Split('@')[1],sketch,StringComparison.OrdinalIgnoreCase));
+    }
+
     static IEnumerable<IDisplayDimension> Dimensions(IFeature feature) {
+        bool sketch=feature.GetTypeName2()=="ProfileFeature" || feature.GetTypeName2()=="3DProfileFeature";
         for(var display=feature.GetFirstDisplayDimension() as IDisplayDimension;display!=null;display=feature.GetNextDisplayDimension(display) as IDisplayDimension)
-            yield return display;
+            if(!sketch || BelongsToSketch(display.GetNameForSelection(),feature.Name)) yield return display;
     }
 
     static bool IsDriving(IDisplayDimension display) {
@@ -576,8 +916,9 @@ public static class SolidWorksPart {
         double volumeTolerance,double boundsTolerance,string editDimension,double editFactor,string preview) {
         var app=Connect();
         if(mode=="Probe") return;
+        Plan plan=null;
         if(mode=="Rebuild" || mode=="RebuildValidate") {
-            RebuildFromPlan(app,source,destination,template);
+            plan=RebuildFromPlan(app,source,destination,template);
             if(mode=="Rebuild") return;
             source=destination;
             mode="Validate";
@@ -614,7 +955,9 @@ public static class SolidWorksPart {
                     try { CompareBodies(model,reference,volumeTolerance,boundsTolerance); }
                     finally { CloseTaskDocument(app,reference); }
                     Activate(app,model);
+                    VerifySpecialFeatures(model,plan,true,editFactor,volumeTolerance);
                     TestDimension(model,String.IsNullOrWhiteSpace(editDimension) ? "__auto__" : editDimension,editFactor,volumeTolerance);
+                    VerifySpecialFeatures(model,plan,false,editFactor,volumeTolerance);
                     if(!String.IsNullOrWhiteSpace(preview)) Preview(app,model,preview);
                     Audit(model, finalReview:true);
                     break;

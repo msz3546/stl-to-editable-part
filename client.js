@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
       runtimeTitle: '运行环境',
       runtimeBody: 'Windows x64 · SolidWorks · Python 3.12 x64 · NumPy · OCP',
       scopeTitle: '适用范围',
-      scopeBody: '适合单个闭合网格。可试验性恢复部分盲孔、台阶孔、斜孔和相交孔。自动原生计划限轴对齐盒体和主轴圆柱孔，复杂曲面需单独建模验证。',
+      scopeBody: '适合单个闭合网格。可分别重建盒体上的圆柱斜孔、十二边同半径圆角盒体或双截面三次样条放样。变半径和任意自由曲面需要单独建模。',
       manualHint: '也可以在对话中输入 /stl-to-editable-part 手动调用。',
       promptTemplate: `/stl-to-editable-part 请把下面的 STL 网格转换为可编辑的 SolidWorks 原生零件。
 
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
 - 单位：{unit}
 - 输出文件：{output}
 
-请检查输入和依赖，结合孔壁、孔口和孔底重建原生特征。光滑基线须核对区域覆盖和双向采样偏差。完全定义草图，保留可修改的驱动尺寸。单草图或整件超过 100 个唯一尺寸时复核必要性，记录替代方案和结论。保存、重开、强制重建并试改和恢复尺寸。说明单位、偏差和未恢复的几何。`,
+请检查输入和依赖，结合孔壁、孔口和孔底重建原生特征。检查斜孔、交汇圆角和双截面样条放样的适用条件，保留无法解释的几何并逐区处理。光滑基线须核对区域覆盖和双向采样偏差。完全定义草图，保留可修改的驱动尺寸。单草图或整件超过 100 个唯一尺寸时复核必要性，记录替代方案和结论。保存、重开、强制重建并试改和恢复尺寸。说明单位、偏差和未恢复的几何。`,
     }
 
     const EN = {
@@ -106,7 +106,7 @@ window.__ModuleLoader__.load({
       runtimeTitle: 'Runtime',
       runtimeBody: 'Windows x64 · SolidWorks · Python 3.12 x64 · NumPy · OCP',
       scopeTitle: 'Scope',
-      scopeBody: 'Use one closed mesh. Pilot STEP recovery covers selected blind, stepped, oblique and intersecting holes. Automatic native plans require an axis-aligned box with principal-axis cylindrical cuts.',
+      scopeBody: 'Use one closed mesh. Separate native routes cover cylindrical cuts in a box, including angled cuts, a box with one radius on all edges, or a two-section cubic loft. General freeform surfaces require individual modeling.',
       manualHint: 'You can also invoke /stl-to-editable-part directly in a conversation.',
       promptTemplate: `/stl-to-editable-part Convert the STL mesh below into an editable native SolidWorks part.
 
@@ -114,7 +114,7 @@ window.__ModuleLoader__.load({
 - Units: {unit}
 - Output file: {output}
 
-Check the input and dependencies. Use hole walls, openings and floors to plan native features. Verify region coverage and two-way deviation for smooth baselines. Fully define sketches with editable driving dimensions. Review any sketch or part with more than 100 unique dimensions and document alternatives. Save, reopen, rebuild, edit and restore a driving dimension. Report units, deviations and unrecovered geometry.`,
+Check the input and dependencies. Use hole walls, openings and floors to plan native features. Check the fit conditions for oblique cuts, intersecting fillets and two-section cubic lofts. Preserve and individually model unsupported regions. Verify region coverage and two-way deviation for smooth baselines. Fully define sketches with editable driving dimensions. Review any sketch or part with more than 100 unique dimensions and document alternatives. Save, reopen, rebuild, edit and restore a driving dimension. Report units, deviations and unrecovered geometry.`,
     }
 
     const CSS = `

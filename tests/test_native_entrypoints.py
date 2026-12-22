@@ -22,7 +22,7 @@ class NativeEntrypointTests(unittest.TestCase):
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.root = Path(cls.temporary.name)
         source = (SCRIPTS/'solidworks/SolidWorksPart.cs').read_text(encoding='utf-8-sig')
-        audit_methods = method(source, 'ArrayOf') + '\n' + method(source, 'Audit')
+        audit_methods = '\n'.join(method(source, m) for m in ('ArrayOf', 'BelongsToSketch', 'Audit'))
         if 'static string Number(' in source:
             audit_methods += '\n' + method(source, 'Number')
         cls.audit = cls.compile('Audit', AUDIT_HARNESS.replace('// METHODS', audit_methods))
@@ -158,7 +158,9 @@ public static class Runner {
  static IModelDoc2 Open(ISldWorks app,string path,bool allowStep) { return new IModelDoc2(); }
  static void Activate(ISldWorks app,IModelDoc2 model) {}
  static void CloseTaskDocument(ISldWorks app,IModelDoc2 model) {}
- static void RebuildFromPlan(ISldWorks app,string a,string b,string c) {}
+ class Plan {}
+ static Plan RebuildFromPlan(ISldWorks app,string a,string b,string c) { return new Plan(); }
+ static void VerifySpecialFeatures(IModelDoc2 m,Plan plan,bool radius,double factor,double tolerance) {}
  static void CheckEditable(IModelDoc2 model) {}
  static void OneSolid(IModelDoc2 model) {}
  static void DefineSketches(IModelDoc2 model) {}
