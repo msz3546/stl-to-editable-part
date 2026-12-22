@@ -13,6 +13,8 @@ description: Rebuild STL or 3MF meshes as editable native SolidWorks SLDPRT part
 
 按几何证据选择原生建模方法。等厚开口盒、十二边等半径圆角实心盒、双截面三次样条放样可用 `-FitEnvelope auto` 检查唯一匹配，或用 `plan_envelope.py` 单独检查拟合。详见[抽壳、交汇圆角、放样及斜孔](references/native-surfaces.md)。轴对齐盒体上的主轴孔、斜向平底盲孔和斜通孔先按 [孔壁与原生切除计划](references/csg-native.md) 复核 CSG 几何。锥段、变半径、挂钩、筋条及复杂混合外形按原件逐区建模，禁止删除无法解释的特征来匹配模板。
 
+对于带挂口、变截面和竖筋的单件，按[组合件截面分析](references/compound-sections.md)用 `analyze_compound.py` 复核薄壁、净空、阵列和截面高度。保留转角剩余区，分步检查外壁、母筋合并、阵列、内腔和开口。分析报告不得用作原生零件验收记录。
+
 孔壁区域识别、盲孔/台阶/斜孔候选和双向采样验证见 [区域识别与交付门禁](references/region-reconstruction.md)。新识别结果是原生特征计划的测量依据，不能据此声称已自动生成相应 SW 特征。当前 `convert_part.py` 准备阶段继续生成明确标记的分面工作基线；最终原生零件另按本技能验收，复杂曲面还需与源网格做双向采样及连接连续性检查。
 
 3MF 输入先解析单位、组件引用与实例变换，分清打印摆放和装配位置，记录目标坐标与变换；现有转换入口接收提取后的单件 STL，不直接把 3MF 当 STL 传入。数字、刻字和大批轮廓先按 [文字与批量重建](references/native-reconstruction-performance.md) 选择文字或连续曲线，避免把网格碎线全部变成独立尺寸。
